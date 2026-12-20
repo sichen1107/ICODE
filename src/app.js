@@ -31,6 +31,12 @@ let lastChatSignature = '';
 let sending = false;
 let pushSyncOk = -1;
 let lastPushSyncAt = 0;
+const MAX_ATTACHMENTS = 6;
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_TOTAL_CHARS = 48 * 1024 * 1024;
+let attachments = [];
+let attachSeq = 0;
+let attaching = false;
 
 // ---- pairing token bootstrap (supports /?token=xxx and /pair/xxx) ----
 (function bootstrapToken() {
@@ -940,8 +946,12 @@ function renderMessages(rows, forceBottom) {
     const ts = m.time && m.time.created;
     if (m.type === 'user') {
       const text = m.text || collectText(m.content);
-      if (!text) continue;
-      blocks.push(`<div class="msg user"><div class="bubble user-bubble"><div class="plain-text">${esc(text)}</div><div class="msg-time">${esc(formatClock(ts))}</div></div></div>`);
+      const files = Array.isArray(m.files) ? m.files.filter((f) => f && typeof f === 'object') : [];
+      if (!text && !files.length) continue;
+      const fileChips = files.length
+        ? `<div class="msg-files">${files.map((f) => `<span class="msg-file-chip">📎 ${esc(f.name || f.filename || '附件')}</span>`).join('')}</div>`
+        : '';
+      blocks.push(`<div class="msg user"><div class="bubble user-bubble">${text ? `<div class="plain-text">${esc(text)}</div>` : ''}${fileChips}<div class="msg-time">${esc(formatClock(ts))}</div></div></div>`);
       continue;
     }
     if (m.type === 'assistant') {
@@ -978,35 +988,183 @@ function collectText(content) {
   return content.filter((c) => c && c.type === 'text' && c.text).map((c) => c.text).join('\n');
 }
 
-function toggleVoice() {
-  const input = $('promptInput');
-  if (!input) return;
-  input.focus();
-  setTimeout(() => {
-    const box = $('messageList');
-    if (box) box.scrollTop = box.scrollHeight;
-    syncVisualViewport();
-    toast('已打开键盘，请点输入法键盘上的麦克风听写', 3200);
-  }, 220);
+function formatBytes(n) {
+  const num = Number(n || 0);
+  if (num < 1024) return num + ' B';
+  if (num < 1024 * 1024) return (num / 1024).toFixed(1) + ' KB';
+  return (num / 1024 / 1024).toFixed(1) + ' MB';
 }
 
-function cancelVoice() {}
-function stopVoice() {}
+function readFileAsDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ''));
+    fr.onerror = () => reject(new Error('读取失败'));
+    fr.readAsDataURL(blob);
+  });
+}
+
+function loadImageElement(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('图片解码失败'));
+    img.src = url;
+  });
+}
+
+async function compressImageFile(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(url);
+    let w = img.naturalWidth || img.width || 0;
+    let h = img.naturalHeight || img.height || 0;
+    if (!w || !h) throw new Error('图片尺寸无效');
+    const maxDim = 2048;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('画布不可用');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+    if (!blob) throw new Error('图片压缩失败');
+    return blob;
+  } finally {
+    try { URL.revokeObjectURL(url); } catch {}
+  }
+}
+
+async function prepareAttachment(file) {
+  const originalName = String((file && file.name) || '附件');
+  const type = String((file && file.type) || '');
+  const isImage = /^image\//i.test(type) || /\.(heic|heif|jpe?g|png|gif|webp|bmp|avif)$/i.test(originalName);
+  let blob = file;
+  let name = originalName;
+  if (isImage) {
+    const keepOriginal = /^image\/(jpeg|png|gif|webp|avif)$/i.test(type) && file.size <= 2.5 * 1024 * 1024;
+    if (!keepOriginal) {
+      try {
+        const out = await compressImageFile(file);
+        if (out && out.size > 0) {
+          blob = out;
+          name = originalName.replace(/\.[^.]+$/, '') + '.jpg';
+        }
+      } catch (e) {
+        // Keep the original image if this browser cannot decode/compress it.
+      }
+    }
+  }
+  if (blob.size > MAX_FILE_BYTES) {
+    throw new Error(`文件过大（${formatBytes(blob.size)}），单文件最大约 15MB`);
+  }
+  const dataUrl = await readFileAsDataURL(blob);
+  if (dataUrl.length > 20 * 1024 * 1024) throw new Error('转换后的文件超过 20MB 上限');
+  const mime = String(blob.type || type || 'application/octet-stream');
+  const previewable = /^image\/(jpeg|png|gif|webp|avif|bmp)$/i.test(mime);
+  return {
+    id: 'att-' + (++attachSeq),
+    name,
+    mime,
+    size: blob.size,
+    dataUrl,
+    isImage: isImage || /^image\//i.test(mime),
+    previewUrl: previewable ? dataUrl : ''
+  };
+}
+
+function attachmentChars() {
+  return attachments.reduce((sum, a) => sum + (a.dataUrl ? a.dataUrl.length : 0), 0);
+}
+
+function renderAttachments() {
+  const tray = $('attachTray');
+  if (!tray) return;
+  if (!attachments.length) {
+    tray.innerHTML = '';
+    tray.classList.add('hidden');
+    return;
+  }
+  tray.classList.remove('hidden');
+  tray.innerHTML = attachments.map((a) => {
+    const thumb = a.previewUrl
+      ? `<img class="attach-thumb" src="${esc(a.previewUrl)}" alt="">`
+      : `<span class="attach-file-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>`;
+    return `<div class="attach-item">${thumb}<div class="attach-meta"><span class="attach-name">${esc(a.name)}</span><span class="attach-size">${esc(formatBytes(a.size))}</span></div><button class="attach-remove" type="button" data-remove="${esc(a.id)}" aria-label="移除附件">×</button></div>`;
+  }).join('');
+}
+
+function clearAttachments() {
+  if (!attachments.length) return;
+  attachments = [];
+  renderAttachments();
+}
+
+async function addAttachmentFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  if (attaching) {
+    toast('附件正在处理中，请稍候', 2200);
+    return;
+  }
+  attaching = true;
+  const btn = $('btnAttach');
+  if (btn) btn.disabled = true;
+  const failed = [];
+  let added = 0;
+  try {
+    for (const file of files) {
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        failed.push(`最多 ${MAX_ATTACHMENTS} 个附件`);
+        break;
+      }
+      try {
+        const item = await prepareAttachment(file);
+        if (attachmentChars() + item.dataUrl.length > MAX_TOTAL_CHARS) {
+          throw new Error('附件总大小过大，请减少文件');
+        }
+        attachments.push(item);
+        added += 1;
+        renderAttachments();
+      } catch (e) {
+        failed.push((file.name || '文件') + '：' + e.message);
+      }
+    }
+  } finally {
+    attaching = false;
+    if (btn) btn.disabled = false;
+  }
+  if (failed.length) toast('部分附件未添加：' + failed.slice(0, 2).join('；'), 4500);
+  else if (added > 1) toast(`已添加 ${added} 个附件`, 1800);
+}
 
 async function sendPrompt() {
   if (sending || !currentSessionId) return;
-  cancelVoice();
+  if (attaching) {
+    toast('附件正在处理中，请稍候', 2400);
+    return;
+  }
   const input = $('promptInput');
   const text = input.value.trim();
-  if (!text) return;
+  const pending = attachments.slice();
+  if (!text && !pending.length) return;
+  const fallback = pending.some((a) => a.isImage) ? '请查看图片。' : '请查看附件。';
   sending = true;
   $('btnSend').disabled = true;
   try {
+    const payload = { text: text || fallback };
+    if (pending.length) payload.files = pending.map((a) => ({ uri: a.dataUrl, name: a.name }));
     await apiJson(`/api/session/${encodeURIComponent(currentSessionId)}/prompt`, {
       method: 'POST',
-      body: JSON.stringify({ text })
+      body: JSON.stringify(payload)
     });
     input.value = '';
+    if (pending.length) clearAttachments();
     autoGrow();
     currentSessionBusy = true;
     $('typingBar').classList.remove('hidden');
@@ -1284,7 +1442,24 @@ $('btnBack').addEventListener('click', () => { location.hash = '#/device/' + enc
 $('btnChatRefresh').addEventListener('click', () => refreshSession(true));
 $('btnToggleTurns').addEventListener('click', toggleChatTurns);
 $('btnSend').addEventListener('click', sendPrompt);
-$('btnVoice').addEventListener('click', toggleVoice);
+$('btnAttach').addEventListener('click', () => $('fileInput').click());
+$('fileInput').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  await addAttachmentFiles(files);
+});
+$('attachTray').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-remove]');
+  if (!btn) return;
+  attachments = attachments.filter((a) => a.id !== btn.dataset.remove);
+  renderAttachments();
+});
+$('promptInput').addEventListener('paste', (e) => {
+  const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+  if (!files.length) return;
+  e.preventDefault();
+  addAttachmentFiles(files);
+});
 $('btnResyncPush').addEventListener('click', resyncPush);
 $('scopeTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('.scope-tab');
@@ -1323,7 +1498,7 @@ $('btnSaveToken').addEventListener('click', async () => {
 });
 
 window.addEventListener('hashchange', () => {
-  stopVoice();
+  clearAttachments();
   route();
 });
 document.addEventListener('visibilitychange', () => {

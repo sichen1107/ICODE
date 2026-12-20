@@ -288,7 +288,7 @@ async function proxyRaw(req, res, targetPath) {
   headers['accept-encoding'] = 'identity';
   if (up.password) headers.Authorization = basicAuth(up.password);
 
-  const body = ['GET', 'HEAD'].includes(req.method) ? null : await readBody(req);
+  const body = ['GET', 'HEAD'].includes(req.method) ? null : await readBody(req, 64 * 1024 * 1024);
   if (body && body.length) headers['Content-Length'] = body.length;
 
   const upReq = http.request({
@@ -361,8 +361,23 @@ function compactMessage(m) {
   const t = m.time || {};
   if (m.type === 'user') {
     const text = m.text || (Array.isArray(m.content) ? m.content.filter((c) => c && c.type === 'text').map((c) => c.text || '').join('\n') : '');
-    if (!text) return null;
-    return { id: m.id, type: 'user', time: { created: t.created || 0 }, text: clipText(text, 8000) };
+    const files = (Array.isArray(m.files) ? m.files : [])
+      .map((f) => {
+        if (!f || typeof f !== 'object') return null;
+        const name = String(f.name || f.filename || '附件');
+        const mime = String(f.mime || '');
+        if (!name && !mime) return null;
+        return { name, mime };
+      })
+      .filter(Boolean);
+    if (!text && !files.length) return null;
+    return {
+      id: m.id,
+      type: 'user',
+      time: { created: t.created || 0 },
+      text: clipText(text, 8000),
+      ...(files.length ? { files } : {})
+    };
   }
   if (m.type === 'assistant') {
     const content = [];
