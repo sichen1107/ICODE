@@ -554,8 +554,22 @@ button { cursor: pointer; color: inherit; }
 .msg.assistant:has(.table-wrap) .bubble { width: 100%; max-width: 100%; }
 
 .typing-bar {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 18px;
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 18px;
   color: var(--accent); font-size: 12px; background: transparent;
+}
+.typing-bar > span:not(.typing-dots) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cancel-task-btn {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 650; line-height: 1.3;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--border));
+}
+.cancel-task-btn:active:not(:disabled) { background: color-mix(in srgb, var(--danger) 18%, var(--card)); transform: scale(.97); }
+.cancel-task-btn:disabled { opacity: .62; }
+.stop-square { width: 9px; height: 9px; border-radius: 2px; background: currentColor; flex: 0 0 auto; }
+.mini-spinner {
+  width: 11px; height: 11px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--danger) 25%, transparent);
+  border-top-color: var(--danger); display: inline-block; animation: spin .8s linear infinite; flex: 0 0 auto;
 }
 .typing-dots { display: inline-flex; gap: 3px; }
 .typing-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: bounce 1.2s infinite; }

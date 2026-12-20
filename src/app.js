@@ -37,6 +37,7 @@ const MAX_TOTAL_CHARS = 48 * 1024 * 1024;
 let attachments = [];
 let attachSeq = 0;
 let attaching = false;
+let cancellingTask = false;
 let modelsData = null;
 let modelsDeviceId = '';
 let modelsLoading = null;
@@ -314,7 +315,7 @@ function resetDeviceScopedState() {
   listScope = 'recent';
   currentSessionId = '';
   currentSessionTitle = '';
-  currentSessionBusy = false;
+  setTaskBusy(false);
   lastChatSignature = '';
   chatShowAll = false;
   currentSessionModel = null;
@@ -911,7 +912,7 @@ function updateChatModeUI() {
 function openSession(sid) {
   currentSessionId = sid;
   currentSessionTitle = '';
-  currentSessionBusy = false;
+  setTaskBusy(false);
   chatShowAll = false;
   currentSessionModel = null;
   lastChatSignature = '';
@@ -989,8 +990,7 @@ async function refreshSession(force) {
       $('chatTitle').textContent = currentSessionTitle;
       const dir = (s.location && s.location.directory) || '';
       $('chatSub').textContent = chatSubText(dir);
-      currentSessionBusy = !!(s.time && s.time.busy && s.time.idle && s.time.busy > s.time.idle);
-      $('typingBar').classList.toggle('hidden', !currentSessionBusy);
+      setTaskBusy(!!(s.time && s.time.busy && s.time.idle && s.time.busy > s.time.idle));
       if (s.model && s.model.id) {
         currentSessionModel = { id: String(s.model.id), providerID: String(s.model.providerID || ''), variant: String(s.model.variant || '') };
       }
@@ -1232,6 +1232,48 @@ async function addAttachmentFiles(fileList) {
   else if (added > 1) toast(`已添加 ${added} 个附件`, 1800);
 }
 
+function setCancelButtonState(cancelling) {
+  const btn = $('btnCancelTask');
+  if (!btn) return;
+  btn.disabled = !!cancelling;
+  btn.innerHTML = cancelling
+    ? '<span class="mini-spinner" aria-hidden="true"></span>正在取消…'
+    : '<span class="stop-square" aria-hidden="true"></span>取消任务';
+}
+
+function setTaskBusy(busy) {
+  currentSessionBusy = !!busy;
+  const bar = $('typingBar');
+  if (bar) bar.classList.toggle('hidden', !currentSessionBusy);
+  if (!currentSessionBusy) {
+    cancellingTask = false;
+    setCancelButtonState(false);
+  }
+}
+
+async function cancelCurrentTask() {
+  if (!currentSessionId || cancellingTask) return;
+  const sid = currentSessionId;
+  cancellingTask = true;
+  setCancelButtonState(true);
+  try {
+    const j = await apiJson(`/api/session/${encodeURIComponent(sid)}/interrupt`, { method: 'POST' });
+    if (sid !== currentSessionId) return;
+    if (j && j.interrupted) toast('已取消当前任务', 2800);
+    else toast('当前没有正在运行的任务', 2800);
+    setTaskBusy(false);
+    scheduleChatRefresh();
+    setTimeout(() => { if (sid === currentSessionId) refreshSession(false); }, 400);
+  } catch (e) {
+    toast('取消失败：' + e.message, 4000);
+  } finally {
+    if (sid === currentSessionId) {
+      cancellingTask = false;
+      setCancelButtonState(false);
+    }
+  }
+}
+
 async function sendPrompt() {
   if (sending || !currentSessionId) return;
   if (attaching) {
@@ -1255,8 +1297,7 @@ async function sendPrompt() {
     input.value = '';
     if (pending.length) clearAttachments();
     autoGrow();
-    currentSessionBusy = true;
-    $('typingBar').classList.remove('hidden');
+    setTaskBusy(true);
     scheduleChatRefresh();
     setTimeout(() => refreshSession(false), 250);
   } catch (e) {
@@ -1900,6 +1941,7 @@ $('btnBack').addEventListener('click', () => { location.hash = '#/device/' + enc
 $('btnChatRefresh').addEventListener('click', () => refreshSession(true));
 $('btnToggleTurns').addEventListener('click', toggleChatTurns);
 $('btnSend').addEventListener('click', sendPrompt);
+$('btnCancelTask').addEventListener('click', cancelCurrentTask);
 $('btnAttach').addEventListener('click', () => $('fileInput').click());
 $('fileInput').addEventListener('change', async (e) => {
   const files = Array.from(e.target.files || []);
