@@ -29,12 +29,6 @@ let refreshSeq = 0;
 let loadingChat = false;
 let lastChatSignature = '';
 let sending = false;
-let recognition = null;
-let recognizing = false;
-let voiceBase = '';
-let voiceFinal = '';
-let voiceInterim = '';
-let voiceTouched = false;
 let pushSyncOk = -1;
 let lastPushSyncAt = 0;
 
@@ -984,133 +978,20 @@ function collectText(content) {
   return content.filter((c) => c && c.type === 'text' && c.text).map((c) => c.text).join('\n');
 }
 
-function voiceSupported() {
-  return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
-}
-
-function updateVoiceUI() {
-  const btn = $('btnVoice');
-  const input = $('promptInput');
-  if (btn) {
-    btn.classList.toggle('is-listening', recognizing);
-    btn.setAttribute('aria-pressed', recognizing ? 'true' : 'false');
-    btn.setAttribute('aria-label', recognizing ? '停止语音输入' : '语音输入');
-    btn.title = recognizing ? '停止语音输入' : '语音输入';
-  }
-  if (input) input.placeholder = recognizing ? '正在听写，点击麦克风停止…' : '发送消息…';
-}
-
-function setVoiceText(text) {
-  const input = $('promptInput');
-  input.value = text;
-  autoGrow();
-  try { input.selectionStart = input.selectionEnd = input.value.length; } catch {}
-}
-
-function cancelVoice() {
-  const rec = recognition;
-  recognition = null;
-  recognizing = false;
-  if (rec) {
-    try {
-      rec.onstart = null;
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      rec.abort();
-    } catch {}
-  }
-  updateVoiceUI();
-}
-
-function stopVoice() {
-  if (!recognition) return;
-  try { recognition.stop(); } catch { cancelVoice(); }
-}
-
 function toggleVoice() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    toast('当前浏览器未提供网页语音识别，可使用输入法键盘上的麦克风听写', 3800);
-    return;
-  }
-  if (recognizing) {
-    stopVoice();
-    return;
-  }
   const input = $('promptInput');
-  const raw = input.value;
-  voiceBase = raw + (raw && !/\s$/.test(raw) ? ' ' : '');
-  voiceFinal = '';
-  voiceInterim = '';
-  voiceTouched = false;
-  let rec;
-  try {
-    rec = new SR();
-  } catch (e) {
-    toast('语音识别不可用：' + e.message, 3600);
-    return;
-  }
-  recognition = rec;
-  recognizing = true;
-  updateVoiceUI();
-  rec.lang = 'zh-CN';
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.maxAlternatives = 1;
-  rec.onstart = () => {
-    if (recognition !== rec) return;
-    recognizing = true;
-    updateVoiceUI();
-  };
-  rec.onresult = (event) => {
-    if (recognition !== rec) return;
-    let interim = '';
-    for (let i = event.resultIndex || 0; i < event.results.length; i++) {
-      const r = event.results[i];
-      if (!r || !r[0]) continue;
-      if (r.isFinal) voiceFinal += r[0].transcript || '';
-      else interim += r[0].transcript || '';
-    }
-    voiceInterim = interim;
-    voiceTouched = true;
-    setVoiceText(voiceBase + voiceFinal + voiceInterim);
-  };
-  rec.onerror = (event) => {
-    if (recognition !== rec) return;
-    const err = (event && event.error) || 'unknown';
-    if (err === 'aborted') return;
-    if (err === 'no-speech') {
-      if (!voiceTouched) toast('没有听清，请再说一次', 2400);
-      return;
-    }
-    const msg = ({
-      'not-allowed': '麦克风或语音识别权限被拒绝，请在系统设置中允许',
-      'service-not-allowed': '系统不允许使用语音识别',
-      'audio-capture': '未找到可用麦克风',
-      'network': '语音识别网络不可用',
-      'language-not-supported': '当前系统不支持中文语音识别'
-    })[err] || ('语音识别出错：' + err);
-    toast(msg, 3600);
-  };
-  rec.onend = () => {
-    if (recognition !== rec) return;
-    recognition = null;
-    recognizing = false;
-    const tail = voiceBase + voiceFinal + voiceInterim;
-    if (voiceTouched && tail.trim()) setVoiceText(tail);
-    updateVoiceUI();
-  };
-  try {
-    rec.start();
-  } catch (e) {
-    rec.onend = null;
-    recognition = null;
-    recognizing = false;
-    updateVoiceUI();
-    toast('无法启动语音识别：' + e.message, 3600);
-  }
+  if (!input) return;
+  input.focus();
+  setTimeout(() => {
+    const box = $('messageList');
+    if (box) box.scrollTop = box.scrollHeight;
+    syncVisualViewport();
+    toast('已打开键盘，请点输入法键盘上的麦克风听写', 3200);
+  }, 220);
 }
+
+function cancelVoice() {}
+function stopVoice() {}
 
 async function sendPrompt() {
   if (sending || !currentSessionId) return;
@@ -1559,10 +1440,6 @@ async function init() {
   }
   updateDeviceUI();
   loadPushKey();
-  if (!voiceSupported()) {
-    const vb = $('btnVoice');
-    if (vb) vb.title = '当前浏览器不支持网页语音识别，可使用输入法麦克风听写';
-  }
   ensurePushSynced().then(() => updateNotifyStatus()).catch(() => {});
   checkConnection();
   route();
