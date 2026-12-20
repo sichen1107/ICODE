@@ -66,8 +66,8 @@ Windows 电脑上的 Agent (Node.js, 默认 127.0.0.1:4310)
 ### 1. 获取代码
 
 ```powershell
-git clone https://github.com/sichen1107/ICODE.git F:\opencode\my-kkcode
-cd F:\opencode\my-kkcode
+git clone https://github.com/sichen1107/ICODE.git "$HOME\ICODE"
+cd "$HOME\ICODE"
 npm install
 ```
 
@@ -103,7 +103,7 @@ node setup.js
   "allSessionLimit": 200,       // “全部项目”数量上限
   "turnLimit": 3,               // 默认“最近 3 轮”对话
   "messageFetchLimit": 200,
-  "defaultDirectory": "F:\\opencode", // 手机新建会话的默认目录
+  "defaultDirectory": "D:\\opencode", // 手机新建会话的默认目录
   "appName": "ICODE",
   "deviceName": "我的电脑"        // 可在 App 内自由改名
 }

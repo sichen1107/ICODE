@@ -23,7 +23,6 @@ function detectServiceJson() {
   if (process.env.KKCODE_SERVICE_JSON) candidates.push(process.env.KKCODE_SERVICE_JSON);
   if (process.env.XDG_STATE_HOME) candidates.push(path.join(process.env.XDG_STATE_HOME, 'opencode', 'service.json'));
   candidates.push(path.join(process.env.USERPROFILE || process.env.HOME || '', '.local', 'state', 'opencode', 'service.json'));
-  candidates.push('F:\\OpenCodePortable\\.local\\state\\opencode\\service.json');
   return candidates.find((p) => p && fs.existsSync(p)) || '';
 }
 
@@ -51,7 +50,7 @@ function main() {
     sessionLimit: 50,
     turnLimit: 8,
     messageFetchLimit: 200,
-    defaultDirectory: 'F:\\opencode',
+    defaultDirectory: path.join(os.homedir(), 'opencode'),
     appName: 'ICODE',
     deviceName: os.hostname()
   };
