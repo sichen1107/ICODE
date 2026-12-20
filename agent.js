@@ -466,6 +466,136 @@ async function handleMessageList(req, res, urlObj, sessionID) {
   return sendJson(res, 200, { data, cursor: { previous: null, next: null } });
 }
 
+let modelsCache = { at: 0, payload: null };
+
+async function getModelsPayload() {
+  if (modelsCache.payload && Date.now() - modelsCache.at < 120000) return modelsCache.payload;
+  let mres = await upstreamJson('GET', '/api/model?types=chat');
+  if (!mres || mres.status !== 200 || !mres.json || !Array.isArray(mres.json.data) || !mres.json.data.length) {
+    await new Promise((r) => setTimeout(r, 800));
+    mres = await upstreamJson('GET', '/api/model?types=chat');
+  }
+  if (!mres || mres.status !== 200 || !mres.json || !Array.isArray(mres.json.data)) {
+    const e = new Error((mres && mres.json && (mres.json.message || mres.json.error)) || '无法获取模型列表');
+    e.status = (mres && mres.status >= 400) ? mres.status : 502;
+    throw e;
+  }
+  const [pres, defres] = await Promise.all([
+    upstreamJson('GET', '/api/provider').catch(() => null),
+    upstreamJson('GET', '/api/model/default').catch(() => null)
+  ]);
+  const providerNames = {};
+  if (pres && pres.status === 200 && pres.json && Array.isArray(pres.json.data)) {
+    for (const p of pres.json.data) {
+      if (p && p.id) providerNames[String(p.id)] = String(p.name || p.id);
+    }
+  }
+  const seen = new Set();
+  const models = [];
+  for (const m of mres.json.data) {
+    if (!m || m.enabled === false) continue;
+    if (m.type && m.type !== 'chat') continue;
+    const providerID = String(m.providerID || '');
+    const id = String(m.id || '');
+    if (!id || !providerID) continue;
+    const key = providerID + '::' + id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const variants = Array.isArray(m.variants) ? m.variants.map((v) => v && v.id).filter(Boolean).map(String) : [];
+    models.push({
+      key,
+      id,
+      providerID,
+      modelID: String(m.modelID || id),
+      name: String(m.name || m.modelID || id),
+      providerName: String(providerNames[providerID] || providerID),
+      variants,
+      context: m.limit && Number(m.limit.context) ? Number(m.limit.context) : 0
+    });
+  }
+  models.sort((a, b) => a.providerName.localeCompare(b.providerName, 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' }));
+  let defaultModel = null;
+  const dm = defres && defres.status === 200 && defres.json && defres.json.data;
+  if (dm && typeof dm === 'object' && dm.id && dm.providerID) {
+    const providerID = String(dm.providerID);
+    defaultModel = {
+      key: providerID + '::' + String(dm.id),
+      id: String(dm.id),
+      providerID,
+      name: String(dm.name || dm.id),
+      providerName: String(providerNames[providerID] || providerID)
+    };
+  }
+  const payload = { models, defaultModel, updatedAt: Date.now() };
+  modelsCache = { at: Date.now(), payload };
+  return payload;
+}
+
+function listDirectoryPayload(rawPath) {
+  const home = os.homedir();
+  let input = String(rawPath || '').trim();
+  if ((input.startsWith('"') && input.endsWith('"')) || (input.startsWith("'") && input.endsWith("'"))) {
+    input = input.slice(1, -1).trim();
+  }
+  if (input === '~' || input === '~/' || input === '~\\') input = home;
+  else if (input.startsWith('~/') || input.startsWith('~\\')) input = path.join(home, input.slice(2));
+  if (/^[A-Za-z]:$/.test(input)) input += '\\';
+  let resolved;
+  if (!input) {
+    resolved = config.defaultDirectory || home;
+  } else {
+    resolved = path.resolve(input);
+  }
+  let st;
+  try { st = fs.statSync(resolved); } catch { const e = new Error('目录不存在：' + resolved); e.status = 404; throw e; }
+  if (!st.isDirectory()) { const e = new Error('不是文件夹：' + resolved); e.status = 400; throw e; }
+  let entries;
+  try { entries = fs.readdirSync(resolved, { withFileTypes: true }); }
+  catch (e) { const err = new Error('无法读取目录：' + e.message); err.status = 403; throw err; }
+  const dirs = [];
+  for (const ent of entries) {
+    const full = path.join(resolved, ent.name);
+    let isDir = ent.isDirectory();
+    if (!isDir && ent.isSymbolicLink()) {
+      try { isDir = fs.statSync(full).isDirectory(); } catch {}
+    }
+    if (isDir) dirs.push({ name: ent.name, path: full });
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' }));
+  const total = dirs.length;
+  const sliced = dirs.slice(0, 1000);
+  const parentPath = path.dirname(resolved);
+  const parent = parentPath && parentPath !== resolved ? parentPath : null;
+  const quick = [];
+  const seen = new Set();
+  const addQuick = (name, p) => {
+    if (!p) return;
+    const k = String(p).toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    quick.push({ name, path: p });
+  };
+  if (process.platform === 'win32') {
+    for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const root = ch + ':\\';
+      try { if (fs.existsSync(root)) addQuick(ch + ' 盘', root); } catch {}
+    }
+  } else {
+    addQuick('根目录', '/');
+  }
+  addQuick('主目录', home);
+  if (config.defaultDirectory) addQuick('默认目录', config.defaultDirectory);
+  return {
+    path: resolved,
+    parent,
+    dirs: sliced,
+    total,
+    truncated: total > sliced.length,
+    quick,
+    defaultDirectory: config.defaultDirectory || ''
+  };
+}
+
 async function handleApi(req, res, urlObj) {
   const pathname = urlObj.pathname;
   if (pathname === '/api/push/public-key' && req.method === 'GET') {
@@ -483,6 +613,22 @@ async function handleApi(req, res, urlObj) {
       deviceName: DEVICE_NAME,
       time: Date.now()
     });
+  }
+
+  if (pathname === '/api/models' && req.method === 'GET') {
+    try {
+      return sendJson(res, 200, { ok: true, ...(await getModelsPayload()) });
+    } catch (e) {
+      return sendJson(res, e.status || 502, { error: e.message });
+    }
+  }
+
+  if (pathname === '/api/fs/list' && req.method === 'GET') {
+    try {
+      return sendJson(res, 200, { ok: true, ...listDirectoryPayload(urlObj.searchParams.get('path') || '') });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { error: e.message });
+    }
   }
 
   if (pathname === '/api/device/name' && req.method === 'POST') {

@@ -37,6 +37,16 @@ const MAX_TOTAL_CHARS = 48 * 1024 * 1024;
 let attachments = [];
 let attachSeq = 0;
 let attaching = false;
+let modelsData = null;
+let modelsDeviceId = '';
+let modelsLoading = null;
+let currentSessionModel = null;
+let newSessionDir = '';
+let newSessionModel = null;
+let modelPickerTarget = '';
+let dirState = null;
+let dirSeq = 0;
+let creatingSession = false;
 
 // ---- pairing token bootstrap (supports /?token=xxx and /pair/xxx) ----
 (function bootstrapToken() {
@@ -244,6 +254,13 @@ function resetDeviceScopedState() {
   currentSessionBusy = false;
   lastChatSignature = '';
   chatShowAll = false;
+  currentSessionModel = null;
+  modelsData = null;
+  modelsDeviceId = '';
+  modelsLoading = null;
+  newSessionDir = '';
+  newSessionModel = null;
+  dirState = null;
   $('searchInput').value = '';
   document.querySelectorAll('.scope-tab').forEach((btn) => {
     const active = btn.dataset.scope === 'recent';
@@ -259,6 +276,8 @@ function closeSessionOnly() {
   currentSessionId = '';
   currentSessionTitle = '';
   lastChatSignature = '';
+  currentSessionModel = null;
+  updateChatModelUI();
 }
 
 function applyActiveDevice(id) {
@@ -831,7 +850,9 @@ function openSession(sid) {
   currentSessionTitle = '';
   currentSessionBusy = false;
   chatShowAll = false;
+  currentSessionModel = null;
   lastChatSignature = '';
+  $('chatModelName').textContent = '加载中…';
   updateChatModeUI();
   showView('chat');
   const cachedMeta = sessions.find((x) => x.id === sid);
@@ -857,6 +878,7 @@ function openSession(sid) {
   }
   markSessionRead(sid, true);
   refreshSession(true);
+  if (!modelsData) loadModels().catch(() => {});
 }
 
 async function toggleChatTurns() {
@@ -906,6 +928,10 @@ async function refreshSession(force) {
       $('chatSub').textContent = chatSubText(dir);
       currentSessionBusy = !!(s.time && s.time.busy && s.time.idle && s.time.busy > s.time.idle);
       $('typingBar').classList.toggle('hidden', !currentSessionBusy);
+      if (s.model && s.model.id) {
+        currentSessionModel = { id: String(s.model.id), providerID: String(s.model.providerID || ''), variant: String(s.model.variant || '') };
+      }
+      updateChatModelUI();
     }
     const rows = Array.isArray(msgData.data) ? msgData.data : [];
     const sigParts = rows.map((m) => {
@@ -1178,17 +1204,321 @@ async function sendPrompt() {
   }
 }
 
-async function createSession() {
+function savedModelKey() { return 'mykkcode.newModel.' + (activeDeviceId || 'default'); }
+function savedDirKey() { return 'mykkcode.newDir.' + (activeDeviceId || 'default'); }
+
+function readSavedModel() {
   try {
+    const v = JSON.parse(localStorage.getItem(savedModelKey()) || 'null');
+    return v && v.id && v.providerID ? v : null;
+  } catch { return null; }
+}
+function writeSavedModel(m) {
+  try {
+    if (m && m.id && m.providerID) {
+      localStorage.setItem(savedModelKey(), JSON.stringify({
+        id: m.id, providerID: m.providerID, name: m.name || '', providerName: m.providerName || ''
+      }));
+    }
+  } catch {}
+}
+function readSavedDir() {
+  try { return localStorage.getItem(savedDirKey()) || ''; } catch { return ''; }
+}
+function writeSavedDir(p) {
+  try { if (p) localStorage.setItem(savedDirKey(), p); } catch {}
+}
+
+function ensureModelsForDevice() {
+  if (modelsDeviceId !== activeDeviceId) {
+    modelsData = null;
+    modelsDeviceId = activeDeviceId;
+    modelsLoading = null;
+  }
+}
+
+async function loadModels(force = false) {
+  ensureModelsForDevice();
+  if (!force && modelsData && Array.isArray(modelsData.models) && modelsData.models.length) return modelsData;
+  if (!force && modelsLoading) return modelsLoading;
+  const dev = activeDeviceId;
+  const req = (async () => {
+    const j = await apiJson('/api/models');
+    const data = {
+      models: Array.isArray(j.models) ? j.models : [],
+      defaultModel: j.defaultModel || null,
+      updatedAt: j.updatedAt || Date.now()
+    };
+    if (dev === activeDeviceId) {
+      modelsData = data;
+      modelsDeviceId = dev;
+      updateChatModelUI();
+      if (!$('newSessionOverlay').classList.contains('hidden')) updateNewSessionUI();
+    }
+    return data;
+  })();
+  modelsLoading = req;
+  try { return await req; }
+  finally { if (modelsLoading === req) modelsLoading = null; }
+}
+
+function resolveSavedModel(m) {
+  if (!m || !m.id || !m.providerID) return null;
+  const list = (modelsData && Array.isArray(modelsData.models)) ? modelsData.models : [];
+  if (list.length) {
+    return list.find((x) => x && x.id === m.id && x.providerID === m.providerID) || null;
+  }
+  return m;
+}
+
+function modelDisplay(m) {
+  if (!m) return '';
+  const list = (modelsData && Array.isArray(modelsData.models)) ? modelsData.models : [];
+  const x = list.find((item) => item && item.id === m.id && item.providerID === m.providerID) || m;
+  const name = x.name || m.name || x.id || m.id || '';
+  const prov = x.providerName || m.providerName || x.providerID || m.providerID || '';
+  return name + (prov ? ' · ' + prov : '');
+}
+
+function updateChatModelUI() {
+  const el = $('chatModelName');
+  if (!el) return;
+  if (currentSessionModel && currentSessionModel.id) {
+    el.textContent = modelDisplay(currentSessionModel);
+  } else {
+    el.textContent = '点击选择模型';
+  }
+}
+
+async function applySessionModel(model) {
+  if (!currentSessionId || !model || !model.id || !model.providerID) return;
+  const sid = currentSessionId;
+  try {
+    const ref = { id: model.id, providerID: model.providerID };
+    await apiJson(`/api/session/${encodeURIComponent(sid)}/model`, {
+      method: 'POST',
+      body: JSON.stringify({ model: ref })
+    });
+    if (currentSessionId !== sid) return;
+    currentSessionModel = { ...ref, variant: '' };
+    newSessionModel = { id: model.id, providerID: model.providerID, name: model.name || '', providerName: model.providerName || '' };
+    writeSavedModel(newSessionModel);
+    updateChatModelUI();
+    updateNewSessionUI();
+    toast('已切换模型：' + (model.name || model.id), 3000);
+  } catch (e) {
+    toast('切换模型失败：' + e.message, 4000);
+  }
+}
+
+function renderModelList(query, selected) {
+  const box = $('modelList');
+  const count = $('modelCount');
+  if (!box) return;
+  const list = (modelsData && Array.isArray(modelsData.models)) ? modelsData.models : [];
+  if (!list.length) {
+    box.innerHTML = '<div class="model-empty">暂无可用模型</div>';
+    if (count) count.textContent = '';
+    return;
+  }
+  const q = String(query || '').trim().toLowerCase();
+  const filtered = !q ? list : list.filter((m) => [m.name, m.id, m.modelID, m.providerID, m.providerName]
+    .some((v) => String(v || '').toLowerCase().includes(q)));
+  const cap = 200;
+  const shown = filtered.slice(0, cap);
+  if (!shown.length) {
+    box.innerHTML = '<div class="model-empty">没有匹配的模型</div>';
+    if (count) count.textContent = `共 ${list.length} 个模型`;
+    return;
+  }
+  box.innerHTML = shown.map((m) => {
+    const idx = list.indexOf(m);
+    const isCur = selected && m.id === selected.id && m.providerID === selected.providerID;
+    const ctx = m.context
+      ? (m.context >= 1048576 ? (Math.round(m.context / 104857.6) / 10) + 'M' : Math.round(m.context / 1024) + 'K')
+      : '';
+    const sub = [m.providerName || m.providerID, m.id, ctx ? ctx + ' 上下文' : ''].filter(Boolean).join(' · ');
+    return `<button class="model-row${isCur ? ' is-current' : ''}" type="button" data-model-idx="${idx}"><div class="model-row-main"><div class="model-row-name">${esc(m.name || m.id)}</div><div class="model-row-sub">${esc(sub)}</div></div>${isCur ? '<span class="model-row-check">✓</span>' : ''}</button>`;
+  }).join('');
+  if (count) {
+    count.textContent = filtered.length > shown.length
+      ? `显示前 ${shown.length}/${filtered.length} 个，请输入关键词搜索`
+      : `共 ${filtered.length} 个模型`;
+  }
+}
+
+function openModelPicker(target) {
+  modelPickerTarget = target;
+  $('modelSearchInput').value = '';
+  $('modelPickerOverlay').classList.remove('hidden');
+  $('modelList').innerHTML = '<div class="model-empty">正在加载模型列表…</div>';
+  $('modelCount').textContent = '';
+  ensureModelsForDevice();
+  const render = () => {
+    if (modelsData && Array.isArray(modelsData.models) && modelsData.models.length) {
+      renderModelList($('modelSearchInput').value, target === 'new' ? newSessionModel : currentSessionModel);
+    }
+  };
+  if (modelsData && modelsData.models) render();
+  loadModels().then((data) => {
+    if ($('modelPickerOverlay').classList.contains('hidden')) return;
+    if (target === 'new') {
+      if (!newSessionModel) {
+        newSessionModel = resolveSavedModel(readSavedModel()) || data.defaultModel || data.models[0] || null;
+      } else {
+        newSessionModel = resolveSavedModel(newSessionModel) || data.defaultModel || data.models[0] || newSessionModel;
+      }
+      if (newSessionModel) writeSavedModel(newSessionModel);
+      updateNewSessionUI();
+    }
+    renderModelList($('modelSearchInput').value, target === 'new' ? newSessionModel : currentSessionModel);
+  }).catch((e) => {
+    $('modelList').innerHTML = `<div class="model-empty">模型列表加载失败：${esc(e.message)}</div>`;
+    $('modelCount').textContent = '';
+  });
+}
+
+function closeModelPicker() {
+  $('modelPickerOverlay').classList.add('hidden');
+  modelPickerTarget = '';
+}
+
+async function loadDirList(target) {
+  const seq = ++dirSeq;
+  $('dirList').innerHTML = '<div class="dir-empty">正在读取目录…</div>';
+  $('btnDirChoose').disabled = true;
+  try {
+    const q = target ? ('?path=' + encodeURIComponent(target)) : '';
+    const j = await apiJson('/api/fs/list' + q);
+    if (seq !== dirSeq) return;
+    dirState = j;
+    $('dirPathInput').value = j.path || '';
+    $('dirCurrentLabel').textContent = j.path || '';
+    $('btnDirUp').disabled = !j.parent;
+    $('dirQuick').innerHTML = (Array.isArray(j.quick) ? j.quick : []).map((x) => `<button type="button" class="dir-quick-chip" data-dir-quick="${esc(x.path)}">${esc(x.name)}</button>`).join('');
+    const dirs = Array.isArray(j.dirs) ? j.dirs : [];
+    if (dirs.length) {
+      $('dirList').innerHTML = dirs.map((d) => `<button type="button" class="dir-row" data-dir-open="${esc(d.path)}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="dir-row-name">${esc(d.name)}</span></button>`).join('')
+        + (j.truncated ? '<div class="dir-empty">子文件夹较多，仅显示前 1000 个，可手动输入路径</div>' : '');
+    } else {
+      $('dirList').innerHTML = '<div class="dir-empty">当前目录没有子文件夹，可直接选择此文件夹</div>';
+    }
+    $('btnDirChoose').disabled = false;
+  } catch (e) {
+    if (seq !== dirSeq) return;
+    dirState = null;
+    $('dirList').innerHTML = `<div class="dir-empty">${esc(e.message)}</div>`;
+    $('dirCurrentLabel').textContent = target || '无法读取目录';
+    $('btnDirChoose').disabled = true;
+    toast(e.message, 3200);
+  }
+}
+
+function openDirPicker() {
+  $('dirPickerOverlay').classList.remove('hidden');
+  $('dirQuick').innerHTML = '';
+  $('dirPathInput').value = newSessionDir || '';
+  loadDirList(newSessionDir || '');
+}
+
+function closeDirPicker() {
+  dirSeq += 1;
+  $('dirPickerOverlay').classList.add('hidden');
+}
+
+function updateNewSessionUI() {
+  const d = $('newDirText');
+  if (d) d.textContent = newSessionDir || '使用电脑默认目录';
+  const mt = $('newModelText');
+  if (mt) {
+    if (newSessionModel) mt.textContent = modelDisplay(newSessionModel);
+    else if (modelsLoading) mt.textContent = '加载模型列表…';
+    else mt.textContent = '使用电脑默认模型';
+  }
+}
+
+async function openNewSessionSheet() {
+  if (!activeDeviceId) return toast('请先选择电脑');
+  ensureModelsForDevice();
+  creatingSession = false;
+  newSessionDir = '';
+  newSessionModel = readSavedModel();
+  $('newSessionTitle').value = '';
+  $('newDirText').textContent = '加载默认目录…';
+  $('newModelText').textContent = newSessionModel ? modelDisplay(newSessionModel) : '加载模型列表…';
+  $('newSessionOverlay').classList.remove('hidden');
+  const dev = activeDeviceId;
+  (async () => {
+    const saved = readSavedDir();
+    try {
+      let j;
+      try {
+        j = await apiJson('/api/fs/list' + (saved ? '?path=' + encodeURIComponent(saved) : ''));
+      } catch (e) {
+        if (saved) j = await apiJson('/api/fs/list');
+        else throw e;
+      }
+      if (dev !== activeDeviceId) return;
+      newSessionDir = j.path || '';
+      if (newSessionDir) writeSavedDir(newSessionDir);
+      updateNewSessionUI();
+    } catch (e) {
+      if (dev !== activeDeviceId) return;
+      newSessionDir = '';
+      $('newDirText').textContent = '默认目录读取失败，点击选择';
+    }
+  })();
+  (async () => {
+    try {
+      const data = await loadModels();
+      if (dev !== activeDeviceId) return;
+      newSessionModel = resolveSavedModel(newSessionModel) || data.defaultModel || data.models[0] || newSessionModel;
+      if (newSessionModel) writeSavedModel(newSessionModel);
+      updateNewSessionUI();
+    } catch (e) {
+      if (dev !== activeDeviceId) return;
+      $('newModelText').textContent = '模型加载失败，点击选择重试';
+    }
+  })();
+}
+
+function closeNewSessionSheet() {
+  dirSeq += 1;
+  $('newSessionOverlay').classList.add('hidden');
+  $('dirPickerOverlay').classList.add('hidden');
+  $('modelPickerOverlay').classList.add('hidden');
+  modelPickerTarget = '';
+}
+
+async function createSession() {
+  if (creatingSession) return;
+  const btn = $('btnCreateSession');
+  creatingSession = true;
+  if (btn) { btn.disabled = true; btn.textContent = '创建中…'; }
+  const dev = activeDeviceId;
+  try {
+    const title = String($('newSessionTitle').value || '').trim() || '手机新任务';
+    const body = { title };
+    if (newSessionDir) body.location = { directory: newSessionDir };
+    if (newSessionModel && newSessionModel.id && newSessionModel.providerID) {
+      body.model = { id: newSessionModel.id, providerID: newSessionModel.providerID };
+    }
     const res = await apiJson('/api/session', {
       method: 'POST',
-      body: JSON.stringify({ title: '手机新任务' })
+      body: JSON.stringify(body)
     });
     const sid = res.data && res.data.id;
     if (!sid) throw new Error('未返回会话 ID');
+    if (newSessionDir) writeSavedDir(newSessionDir);
+    if (newSessionModel) writeSavedModel(newSessionModel);
+    closeNewSessionSheet();
+    if (dev !== activeDeviceId) return;
     location.hash = '#/device/' + encodeURIComponent(activeDeviceId) + '/session/' + encodeURIComponent(sid);
   } catch (e) {
     toast('创建失败：' + e.message, 4000);
+  } finally {
+    creatingSession = false;
+    if (btn) { btn.disabled = false; btn.textContent = '创建并进入会话'; }
   }
 }
 
@@ -1437,7 +1767,65 @@ $('renameOverlay').addEventListener('click', (e) => { if (e.target === $('rename
 $('renameInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); saveRename(); }
 });
-$('btnNewSession').addEventListener('click', createSession);
+$('btnNewSession').addEventListener('click', openNewSessionSheet);
+$('btnChatModel').addEventListener('click', () => openModelPicker('chat'));
+$('btnCloseNewSession').addEventListener('click', closeNewSessionSheet);
+$('newSessionOverlay').addEventListener('click', (e) => { if (e.target === $('newSessionOverlay')) closeNewSessionSheet(); });
+$('btnNewDir').addEventListener('click', openDirPicker);
+$('btnNewModel').addEventListener('click', () => openModelPicker('new'));
+$('btnCreateSession').addEventListener('click', createSession);
+$('newSessionTitle').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); createSession(); }
+});
+$('btnCloseDirPicker').addEventListener('click', closeDirPicker);
+$('btnDirCancel').addEventListener('click', closeDirPicker);
+$('dirPickerOverlay').addEventListener('click', (e) => { if (e.target === $('dirPickerOverlay')) closeDirPicker(); });
+$('btnDirGo').addEventListener('click', () => loadDirList($('dirPathInput').value.trim()));
+$('dirPathInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); loadDirList($('dirPathInput').value.trim()); }
+});
+$('btnDirUp').addEventListener('click', () => {
+  if (dirState && dirState.parent) loadDirList(dirState.parent);
+});
+$('dirList').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-dir-open]');
+  if (row) loadDirList(row.dataset.dirOpen);
+});
+$('dirQuick').addEventListener('click', (e) => {
+  const chip = e.target.closest('[data-dir-quick]');
+  if (chip) loadDirList(chip.dataset.dirQuick);
+});
+$('btnDirChoose').addEventListener('click', () => {
+  if (!dirState || !dirState.path) return;
+  newSessionDir = dirState.path;
+  writeSavedDir(newSessionDir);
+  updateNewSessionUI();
+  closeDirPicker();
+  toast('已选择目录：' + newSessionDir, 2400);
+});
+$('btnCloseModelPicker').addEventListener('click', closeModelPicker);
+$('btnModelCancel').addEventListener('click', closeModelPicker);
+$('modelPickerOverlay').addEventListener('click', (e) => { if (e.target === $('modelPickerOverlay')) closeModelPicker(); });
+$('modelSearchInput').addEventListener('input', (e) => {
+  renderModelList(e.target.value, modelPickerTarget === 'new' ? newSessionModel : currentSessionModel);
+});
+$('modelList').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-model-idx]');
+  if (!row) return;
+  const idx = Number(row.dataset.modelIdx);
+  const model = modelsData && Array.isArray(modelsData.models) ? modelsData.models[idx] : null;
+  if (!model) return;
+  if (modelPickerTarget === 'new') {
+    newSessionModel = { id: model.id, providerID: model.providerID, name: model.name || '', providerName: model.providerName || '' };
+    writeSavedModel(newSessionModel);
+    updateNewSessionUI();
+    closeModelPicker();
+    toast('已选择模型：' + (model.name || model.id), 2200);
+  } else {
+    closeModelPicker();
+    applySessionModel(model);
+  }
+});
 $('btnBack').addEventListener('click', () => { location.hash = '#/device/' + encodeURIComponent(activeDeviceId); });
 $('btnChatRefresh').addEventListener('click', () => refreshSession(true));
 $('btnToggleTurns').addEventListener('click', toggleChatTurns);
