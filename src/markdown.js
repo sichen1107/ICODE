@@ -12,13 +12,75 @@ function inline(raw) {
   let s = esc(raw);
   // inline code
   s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-  // bold and italic
+  // bold, italic, strikethrough
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   // links (http/https only)
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
     '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   return s;
+}
+
+// Split a GFM table row while respecting escaped pipes and inline-code pipes.
+function splitTableRow(line) {
+  let s = String(line == null ? '' : line).trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  let inCode = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseTableAlign(cell) {
+  const c = String(cell || '').trim();
+  const left = c.startsWith(':');
+  const right = c.endsWith(':');
+  if (left && right) return 'center';
+  if (right) return 'right';
+  return 'left';
+}
+
+function isTableDelimiter(line) {
+  if (!line || line.indexOf('|') === -1) return false;
+  const cells = splitTableRow(line);
+  if (!cells.length) return false;
+  return cells.every((c) => /^:?-+:?$/.test(String(c).replace(/\s+/g, '')));
+}
+
+function renderTable(headerCells, aligns, bodyRows) {
+  const cols = headerCells.length;
+  const alignAt = (i) => aligns[i] || 'left';
+  const head = headerCells.map((c, i) => `<th class="ta-${alignAt(i)}">${inline(c) || '&nbsp;'}</th>`).join('');
+  const body = bodyRows.map((row) => {
+    const cells = [];
+    for (let i = 0; i < cols; i += 1) {
+      cells.push(`<td class="ta-${alignAt(i)}">${inline(row[i] || '') || '&nbsp;'}</td>`);
+    }
+    return `<tr>${cells.join('')}</tr>`;
+  }).join('');
+  return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead>${body ? `<tbody>${body}</tbody>` : ''}</table></div>`;
 }
 
 export function renderMarkdown(src) {
@@ -56,6 +118,36 @@ export function renderMarkdown(src) {
       }
       if (i < lines.length) i += 1;
       out.push(`<pre class="code-block"${lang ? ` data-lang="${esc(lang)}"` : ''}><code>${esc(buf.join('\n'))}</code></pre>`);
+      continue;
+    }
+    // GFM table: header row followed by delimiter row (e.g. | --- | :---: | ---: |)
+    if (line.indexOf('|') !== -1 && i + 1 < lines.length && isTableDelimiter(lines[i + 1])) {
+      flushAll();
+      const headerCells = splitTableRow(line);
+      const delimCells = splitTableRow(lines[i + 1]);
+      const colCount = Math.max(headerCells.length, delimCells.length);
+      while (headerCells.length < colCount) headerCells.push('');
+      const aligns = [];
+      for (let c = 0; c < colCount; c += 1) aligns.push(parseTableAlign(delimCells[c]));
+      const bodyRows = [];
+      i += 2;
+      while (i < lines.length) {
+        const rowLine = lines[i];
+        if (!rowLine.trim() || rowLine.indexOf('|') === -1) break;
+        if (/^\s*```/.test(rowLine)) break;
+        const cells = splitTableRow(rowLine);
+        while (cells.length < colCount) cells.push('');
+        bodyRows.push(cells.slice(0, colCount));
+        i += 1;
+      }
+      out.push(renderTable(headerCells, aligns, bodyRows));
+      continue;
+    }
+    // horizontal rule
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      flushAll();
+      out.push('<hr>');
+      i += 1;
       continue;
     }
     // heading
