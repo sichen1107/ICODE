@@ -236,9 +236,10 @@ async function sendPushToAll(payload) {
   const kept = [];
   for (const sub of subs) {
     try {
-      await webpush.sendNotification(sub, body, { TTL: 3600, urgency: 'high' });
+      const res = await webpush.sendNotification(sub, body, { TTL: 3600, urgency: 'high' });
       sent += 1;
       kept.push(sub);
+      log('push accepted:', res && res.statusCode ? res.statusCode : 'ok', `${sent}/${subs.length}`, payload && payload.tag ? String(payload.tag) : '');
     } catch (e) {
       const code = e && e.statusCode;
       log('push failed:', code || '', e && e.message ? e.message : String(e));
@@ -250,6 +251,7 @@ async function sendPushToAll(payload) {
     }
   }
   if (kept.length !== subs.length) saveSubs(kept);
+  log('push result:', `${sent}/${subs.length}`, payload && payload.title ? String(payload.title) : '');
   return { sent, total: subs.length };
 }
 
@@ -525,6 +527,16 @@ async function handleApi(req, res, urlObj) {
     }
   }
 
+  if (pathname === '/api/push/status' && req.method === 'GET') {
+    return sendJson(res, 200, {
+      ok: true,
+      deviceId: DEVICE_ID,
+      deviceName: DEVICE_NAME,
+      subscriptions: loadSubs().length,
+      publicKey: config.vapid.publicKey
+    });
+  }
+
   if (pathname === '/api/push/unsubscribe' && req.method === 'POST') {
     try {
       const body = await readJsonBody(req);
@@ -776,8 +788,9 @@ async function handleOpenCodeEvent(ev) {
       title: '任务完成',
       body: title || sessionID,
       url: baseUrl,
-      tag: 'done-' + sessionID,
-      sessionId: sessionID
+      tag: 'done-' + DEVICE_ID + '-' + sessionID,
+      sessionId: sessionID,
+      deviceId: DEVICE_ID
     });
     return;
   }
@@ -791,8 +804,9 @@ async function handleOpenCodeEvent(ev) {
       title: '任务失败',
       body: (title ? title + '：' : '') + String(msg || 'OpenCode 任务失败').slice(0, 200),
       url: baseUrl,
-      tag: 'fail-' + sessionID,
-      sessionId: sessionID
+      tag: 'fail-' + DEVICE_ID + '-' + sessionID,
+      sessionId: sessionID,
+      deviceId: DEVICE_ID
     });
     return;
   }
@@ -806,8 +820,9 @@ async function handleOpenCodeEvent(ev) {
       title: '需要权限确认',
       body: [action, resources].filter(Boolean).join(' · ').slice(0, 240),
       url: baseUrl,
-      tag: 'permission-' + sessionID + '-' + (data.id || ev.id || Date.now()),
-      sessionId: sessionID
+      tag: 'permission-' + DEVICE_ID + '-' + sessionID + '-' + (data.id || ev.id || Date.now()),
+      sessionId: sessionID,
+      deviceId: DEVICE_ID
     });
     return;
   }
@@ -822,8 +837,9 @@ async function handleOpenCodeEvent(ev) {
       title: '需要回答问题',
       body: String(title).slice(0, 240),
       url: `/#/device/${DEVICE_ID}/session/${encodeURIComponent(sid)}`,
-      tag: 'form-' + sid + '-' + (form.id || ev.id || Date.now()),
-      sessionId: sid
+      tag: 'form-' + DEVICE_ID + '-' + sid + '-' + (form.id || ev.id || Date.now()),
+      sessionId: sid,
+      deviceId: DEVICE_ID
     });
     return;
   }
@@ -838,8 +854,9 @@ async function handleOpenCodeEvent(ev) {
       title: '需要回答问题',
       body: String(q).slice(0, 240),
       url: `/#/device/${DEVICE_ID}/session/${encodeURIComponent(sid)}`,
-      tag: 'question-' + sid + '-' + (ev.id || Date.now()),
-      sessionId: sid
+      tag: 'question-' + DEVICE_ID + '-' + sid + '-' + (ev.id || Date.now()),
+      sessionId: sid,
+      deviceId: DEVICE_ID
     });
   }
 }

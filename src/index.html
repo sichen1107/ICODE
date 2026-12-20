@@ -90,6 +90,9 @@
       <footer class="composer-wrap">
         <div class="composer">
           <textarea id="promptInput" rows="1" placeholder="发送消息…" enterkeyhint="send"></textarea>
+          <button id="btnVoice" class="voice-btn" type="button" aria-label="语音输入" title="语音输入" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3M8.5 21h7"/></svg>
+          </button>
           <button id="btnSend" class="send-btn" aria-label="发送">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
           </button>
@@ -126,9 +129,16 @@
       <div class="setting-row">
         <div>
           <div class="setting-title">测试通知</div>
-          <div class="setting-desc">在会话内发送测试推送，验证点击后能进入当前会话。</div>
+          <div class="setting-desc">向所有已添加电脑发送测试推送，验证后台电脑也能提醒。</div>
         </div>
         <button id="btnTestPush" class="secondary-btn">发送测试</button>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">同步通知订阅</div>
+          <div class="setting-desc">如果后台电脑不提醒，点此把手机通知重新同步到所有电脑。</div>
+        </div>
+        <button id="btnResyncPush" class="secondary-btn">重新同步</button>
       </div>
       <div class="setting-row">
         <div>
@@ -138,7 +148,7 @@
         <button id="btnManageDevices" class="secondary-btn">切换 / 添加</button>
       </div>
       <p class="hint">iPhone 需 iOS 16.4+：先分享 → 添加到主屏幕，再从主屏幕图标打开并允许通知。</p>
-      <p class="hint">ICODE v0.3.0 · 多电脑版</p>
+      <p class="hint">ICODE v0.3.1 · 多电脑版</p>
     </div>
   </div>
 

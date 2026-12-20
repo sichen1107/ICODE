@@ -69,11 +69,12 @@ self.addEventListener('push', (event) => {
     body: data.body || 'OpenCode 有新动态',
     icon: data.icon || '/icons/icon-192.png',
     badge: data.badge || '/icons/icon-192.png',
-    tag: data.tag || ('mykkcode-' + Date.now()),
+    tag: data.tag || ('mykkcode-' + (data.deviceId || '') + '-' + Date.now()),
     renotify: true,
     data: {
       url: data.url || '/',
-      sessionId: data.sessionId || ''
+      sessionId: data.sessionId || '',
+      deviceId: data.deviceId || ''
     }
   };
   event.waitUntil(self.registration.showNotification(title, options));

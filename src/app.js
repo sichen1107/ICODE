@@ -29,6 +29,14 @@ let refreshSeq = 0;
 let loadingChat = false;
 let lastChatSignature = '';
 let sending = false;
+let recognition = null;
+let recognizing = false;
+let voiceBase = '';
+let voiceFinal = '';
+let voiceInterim = '';
+let voiceTouched = false;
+let pushSyncOk = -1;
+let lastPushSyncAt = 0;
 
 // ---- pairing token bootstrap (supports /?token=xxx and /pair/xxx) ----
 (function bootstrapToken() {
@@ -302,9 +310,40 @@ async function syncVapidToDevice(dev) {
   let keys = syncKey[cacheKey];
   if (!keys) {
     keys = await deviceJson(primary, '/api/vapid/export');
-    syncKey[cacheKey] = keys;
   }
   await deviceJson(dev, '/api/vapid/import', { method: 'POST', body: JSON.stringify(keys) });
+  syncKey[cacheKey] = keys;
+}
+
+async function ensurePushSynced(options = {}) {
+  const result = { ok: 0, total: devices.length, errors: [] };
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return result;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return result;
+  let sub = null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    sub = await reg.pushManager.getSubscription();
+  } catch (e) {
+    result.errors.push({ name: '本机', message: e.message });
+    return result;
+  }
+  if (!sub) return result;
+  for (const d of devices) {
+    try {
+      await syncCurrentSubscriptionToDevice(d, sub);
+      result.ok += 1;
+    } catch (e) {
+      result.errors.push({ name: d.name || deviceHost(d), message: e.message });
+      console.warn('push sync failed:', d.name || deviceHost(d), e.message);
+    }
+  }
+  pushSyncOk = result.ok;
+  lastPushSyncAt = Date.now();
+  if (options.toast) {
+    if (!result.errors.length) toast(`通知已同步到全部 ${result.total} 台电脑`, 3000);
+    else toast(`通知同步 ${result.ok}/${result.total} 台，失败：${result.errors.map((x) => x.name).join('、')}`, 4500);
+  }
+  return result;
 }
 
 async function syncCurrentSubscriptionToDevice(dev, sub) {
@@ -368,10 +407,10 @@ async function addDeviceFromLink() {
     saveDevices();
     // If notifications are already enabled on this phone, register this phone's subscription on the new PC too.
     try {
-      if ('serviceWorker' in navigator && 'PushManager' in window) {
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.getSubscription();
-        await syncCurrentSubscriptionToDevice(dev, sub);
+      if ('Notification' in window && Notification.permission === 'granted') {
+        const syncResult = await ensurePushSynced();
+        const ownErr = syncResult.errors.find((x) => x.name === (dev.name || deviceHost(dev)));
+        if (ownErr) toast('已添加电脑，但通知同步失败：' + ownErr.message, 4500);
       }
     } catch (e) {
       console.warn('push sync to new device failed:', e.message);
@@ -945,8 +984,137 @@ function collectText(content) {
   return content.filter((c) => c && c.type === 'text' && c.text).map((c) => c.text).join('\n');
 }
 
+function voiceSupported() {
+  return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+
+function updateVoiceUI() {
+  const btn = $('btnVoice');
+  const input = $('promptInput');
+  if (btn) {
+    btn.classList.toggle('is-listening', recognizing);
+    btn.setAttribute('aria-pressed', recognizing ? 'true' : 'false');
+    btn.setAttribute('aria-label', recognizing ? '停止语音输入' : '语音输入');
+    btn.title = recognizing ? '停止语音输入' : '语音输入';
+  }
+  if (input) input.placeholder = recognizing ? '正在听写，点击麦克风停止…' : '发送消息…';
+}
+
+function setVoiceText(text) {
+  const input = $('promptInput');
+  input.value = text;
+  autoGrow();
+  try { input.selectionStart = input.selectionEnd = input.value.length; } catch {}
+}
+
+function cancelVoice() {
+  const rec = recognition;
+  recognition = null;
+  recognizing = false;
+  if (rec) {
+    try {
+      rec.onstart = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      rec.abort();
+    } catch {}
+  }
+  updateVoiceUI();
+}
+
+function stopVoice() {
+  if (!recognition) return;
+  try { recognition.stop(); } catch { cancelVoice(); }
+}
+
+function toggleVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    toast('当前浏览器未提供网页语音识别，可使用输入法键盘上的麦克风听写', 3800);
+    return;
+  }
+  if (recognizing) {
+    stopVoice();
+    return;
+  }
+  const input = $('promptInput');
+  const raw = input.value;
+  voiceBase = raw + (raw && !/\s$/.test(raw) ? ' ' : '');
+  voiceFinal = '';
+  voiceInterim = '';
+  voiceTouched = false;
+  let rec;
+  try {
+    rec = new SR();
+  } catch (e) {
+    toast('语音识别不可用：' + e.message, 3600);
+    return;
+  }
+  recognition = rec;
+  recognizing = true;
+  updateVoiceUI();
+  rec.lang = 'zh-CN';
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  rec.onstart = () => {
+    if (recognition !== rec) return;
+    recognizing = true;
+    updateVoiceUI();
+  };
+  rec.onresult = (event) => {
+    if (recognition !== rec) return;
+    let interim = '';
+    for (let i = event.resultIndex || 0; i < event.results.length; i++) {
+      const r = event.results[i];
+      if (!r || !r[0]) continue;
+      if (r.isFinal) voiceFinal += r[0].transcript || '';
+      else interim += r[0].transcript || '';
+    }
+    voiceInterim = interim;
+    voiceTouched = true;
+    setVoiceText(voiceBase + voiceFinal + voiceInterim);
+  };
+  rec.onerror = (event) => {
+    if (recognition !== rec) return;
+    const err = (event && event.error) || 'unknown';
+    if (err === 'aborted') return;
+    if (err === 'no-speech') {
+      if (!voiceTouched) toast('没有听清，请再说一次', 2400);
+      return;
+    }
+    const msg = ({
+      'not-allowed': '麦克风或语音识别权限被拒绝，请在系统设置中允许',
+      'service-not-allowed': '系统不允许使用语音识别',
+      'audio-capture': '未找到可用麦克风',
+      'network': '语音识别网络不可用',
+      'language-not-supported': '当前系统不支持中文语音识别'
+    })[err] || ('语音识别出错：' + err);
+    toast(msg, 3600);
+  };
+  rec.onend = () => {
+    if (recognition !== rec) return;
+    recognition = null;
+    recognizing = false;
+    const tail = voiceBase + voiceFinal + voiceInterim;
+    if (voiceTouched && tail.trim()) setVoiceText(tail);
+    updateVoiceUI();
+  };
+  try {
+    rec.start();
+  } catch (e) {
+    rec.onend = null;
+    recognition = null;
+    recognizing = false;
+    updateVoiceUI();
+    toast('无法启动语音识别：' + e.message, 3600);
+  }
+}
+
 async function sendPrompt() {
   if (sending || !currentSessionId) return;
+  cancelVoice();
   const input = $('promptInput');
   const text = input.value.trim();
   if (!text) return;
@@ -1038,7 +1206,10 @@ async function updateNotifyStatus() {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
     if (sub && Notification.permission === 'granted') {
-      status.textContent = `已开启 · 将用于 ${devices.length} 台电脑的提醒`;
+      const syncText = pushSyncOk >= 0
+        ? `已同步 ${pushSyncOk}/${devices.length} 台电脑`
+        : `待同步到 ${devices.length} 台电脑`;
+      status.textContent = `已开启 · ${syncText}`;
       btn.textContent = '关闭通知';
     } else {
       status.textContent = '未开启（点击右侧按钮授权）';
@@ -1070,6 +1241,7 @@ async function togglePush() {
         }).catch(() => {});
       }
       await existing.unsubscribe();
+      pushSyncOk = -1;
       toast('已关闭通知');
     } else {
       if (Notification.permission === 'default') {
@@ -1089,18 +1261,12 @@ async function togglePush() {
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(pushPublicKey)
       });
-      let ok = 0;
-      let lastErr = '';
-      for (const d of devices) {
-        try {
-          await syncCurrentSubscriptionToDevice(d, sub);
-          ok += 1;
-        } catch (e) {
-          lastErr = e.message;
-        }
+      const syncResult = await ensurePushSynced();
+      if (syncResult.ok === 0) {
+        await sub.unsubscribe().catch(() => {});
+        throw new Error((syncResult.errors[0] && syncResult.errors[0].message) || '无法连接任何电脑');
       }
-      if (ok === 0) throw new Error(lastErr || '无法连接任何电脑');
-      toast(`通知已开启（${ok}/${devices.length} 台电脑）`, 3200);
+      toast(`通知已开启（${syncResult.ok}/${devices.length} 台电脑）`, 3200);
     }
   } catch (e) {
     toast('通知设置失败：' + e.message, 4000);
@@ -1111,15 +1277,67 @@ async function togglePush() {
 }
 
 async function testPush() {
+  const btn = $('btnTestPush');
+  if (!btn) return;
+  const restore = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '发送中…';
   try {
-    const j = await apiJson('/api/push/test', {
-      method: 'POST',
-      body: JSON.stringify({ sessionId: currentSessionId || '' })
-    });
-    if (!j.total) toast('这台电脑还没有订阅通知，请先开启通知', 3500);
-    else toast(`测试通知已发送（成功 ${j.sent}/${j.total}）`, 3500);
+    let sent = 0;
+    let total = 0;
+    let okDevices = 0;
+    const failed = [];
+    const act = activeDevice();
+    for (const d of devices) {
+      const label = d.name || deviceHost(d);
+      try {
+        const body = (act && d.id === act.id && currentSessionId)
+          ? { sessionId: currentSessionId }
+          : {};
+        const j = await deviceJson(d, '/api/push/test', {
+          method: 'POST',
+          body: JSON.stringify(body)
+        });
+        sent += Number(j.sent || 0);
+        total += Number(j.total || 0);
+        if (Number(j.sent || 0) > 0) okDevices += 1;
+        else failed.push(label + '(未订阅)');
+      } catch (e) {
+        failed.push(label + '：' + e.message);
+      }
+    }
+    if (!okDevices) {
+      toast('没有电脑订阅通知，请先开启通知再点「重新同步」', 4000);
+    } else {
+      const extra = failed.length ? `；异常：${failed.join('、')}` : '';
+      toast(`测试已发送：${okDevices}/${devices.length} 台电脑，共 ${sent} 条${extra}`, 4500);
+    }
   } catch (e) {
     toast('测试通知失败：' + e.message, 4000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = restore;
+  }
+}
+
+async function resyncPush() {
+  const btn = $('btnResyncPush');
+  if (!('Notification' in window) || Notification.permission !== 'granted') {
+    toast('请先开启手机通知权限', 3200);
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+  try {
+    const r = await ensurePushSynced();
+    await updateNotifyStatus();
+    if (!r.total) toast('还没有添加任何电脑', 2800);
+    else if (r.ok === r.total) toast(`通知已同步到全部 ${r.total} 台电脑`, 3000);
+    else if (!r.ok) toast('同步失败：未获取到手机推送订阅，请关闭后再开启通知', 4200);
+    else toast(`同步完成 ${r.ok}/${r.total} 台，失败：${r.errors.map((x) => x.name).join('、')}`, 4500);
+  } catch (e) {
+    toast('同步失败：' + e.message, 4000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '重新同步'; }
   }
 }
 
@@ -1129,6 +1347,9 @@ function openSettings() {
   $('settingsOverlay').classList.remove('hidden');
   updateDeviceUI();
   updateNotifyStatus();
+  if ('Notification' in window && Notification.permission === 'granted') {
+    ensurePushSynced().then(() => updateNotifyStatus()).catch(() => {});
+  }
 }
 function closeSettings() { $('settingsOverlay').classList.add('hidden'); }
 
@@ -1182,6 +1403,8 @@ $('btnBack').addEventListener('click', () => { location.hash = '#/device/' + enc
 $('btnChatRefresh').addEventListener('click', () => refreshSession(true));
 $('btnToggleTurns').addEventListener('click', toggleChatTurns);
 $('btnSend').addEventListener('click', sendPrompt);
+$('btnVoice').addEventListener('click', toggleVoice);
+$('btnResyncPush').addEventListener('click', resyncPush);
 $('scopeTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('.scope-tab');
   if (!btn) return;
@@ -1218,11 +1441,17 @@ $('btnSaveToken').addEventListener('click', async () => {
   await init();
 });
 
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => {
+  stopVoice();
+  route();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') return;
   if (currentSessionId) refreshSession(false);
   else if ($('listView').classList.contains('active')) loadSessions(true);
+  if ('Notification' in window && Notification.permission === 'granted' && Date.now() - lastPushSyncAt > 60000) {
+    ensurePushSynced().then(() => updateNotifyStatus()).catch(() => {});
+  }
 });
 
 let swRefreshing = false;
@@ -1330,6 +1559,11 @@ async function init() {
   }
   updateDeviceUI();
   loadPushKey();
+  if (!voiceSupported()) {
+    const vb = $('btnVoice');
+    if (vb) vb.title = '当前浏览器不支持网页语音识别，可使用输入法麦克风听写';
+  }
+  ensurePushSynced().then(() => updateNotifyStatus()).catch(() => {});
   checkConnection();
   route();
 }
