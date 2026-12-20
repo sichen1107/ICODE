@@ -48,6 +48,18 @@ let dirState = null;
 let dirSeq = 0;
 let creatingSession = false;
 
+const THEME_KEY = 'mykkcode.theme';
+const THEMES = [
+  { id: 'auto', name: '跟随系统', desc: '自动浅色 / 深色', swatch: 'linear-gradient(135deg,#f3f5f9 0 49%,#0a1020 51% 100%)', dots: ['#0ea5e9', '#14b8a6', '#f3f5f9'], color: 'auto' },
+  { id: 'aurora', name: '极光蓝', desc: '清爽明亮', swatch: 'linear-gradient(135deg,#e0f2fe,#ccfbf1)', dots: ['#0ea5e9', '#14b8a6', '#ffffff'], color: '#f1f7fc' },
+  { id: 'midnight', name: '暗夜极光', desc: '深邃护眼', swatch: 'linear-gradient(135deg,#0a1020,#1e1b4b)', dots: ['#38bdf8', '#a78bfa', '#0a1020'], color: '#070c18' },
+  { id: 'forest', name: '森屿绿', desc: '自然清新', swatch: 'linear-gradient(135deg,#dcfce7,#ccfbf1)', dots: ['#16a34a', '#0d9488', '#fbfefb'], color: '#eef5ef' },
+  { id: 'amber', name: '暖阳琥珀', desc: '温暖舒适', swatch: 'linear-gradient(135deg,#ffedd5,#fef3c7)', dots: ['#ea580c', '#f59e0b', '#fffdf9'], color: '#faf3e8' },
+  { id: 'violet', name: '暮光紫', desc: '梦幻紫调', swatch: 'linear-gradient(135deg,#ede9fe,#fae8ff)', dots: ['#7c3aed', '#d946ef', '#fefcff'], color: '#f5f2fc' },
+  { id: 'sakura', name: '樱花粉', desc: '浪漫柔和', swatch: 'linear-gradient(135deg,#ffe4e6,#fce7f3)', dots: ['#e11d48', '#fb7185', '#fffafc'], color: '#fdf2f6' }
+];
+let currentTheme = 'auto';
+
 // ---- pairing token bootstrap (supports /?token=xxx and /pair/xxx) ----
 (function bootstrapToken() {
   const u = new URL(location.href);
@@ -86,6 +98,57 @@ function toast(msg, ms = 2600) {
   el.classList.remove('hidden');
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+// ---------------- Visual themes ----------------
+
+function normalizeTheme(id) {
+  return THEMES.some((t) => t.id === id) ? id : 'auto';
+}
+
+function systemPrefersDark() {
+  try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch { return false; }
+}
+
+function updateThemeColor() {
+  const meta = $('themeColorMeta');
+  if (!meta) return;
+  const t = THEMES.find((x) => x.id === currentTheme) || THEMES[0];
+  const color = t.color === 'auto' ? (systemPrefersDark() ? '#0a1020' : '#f3f5f9') : t.color;
+  meta.setAttribute('content', color);
+}
+
+function renderThemeGrid() {
+  const grid = $('themeGrid');
+  if (!grid) return;
+  grid.innerHTML = THEMES.map((t) => {
+    const active = t.id === currentTheme;
+    return `<button class="theme-card${active ? ' is-active' : ''}" type="button" data-theme-id="${t.id}" aria-pressed="${active ? 'true' : 'false'}">
+      <span class="theme-swatch" style="background:${t.swatch}"><i style="background:${t.dots[0]}"></i><i style="background:${t.dots[1]}"></i><i style="background:${t.dots[2]}"></i></span>
+      <span class="theme-card-meta"><span class="theme-card-name">${esc(t.name)}</span><span class="theme-card-desc">${esc(t.desc)}</span></span>
+      <span class="theme-card-check" aria-hidden="true">✓</span>
+    </button>`;
+  }).join('');
+}
+
+function applyTheme(id, opts = {}) {
+  const theme = normalizeTheme(id);
+  currentTheme = theme;
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem(THEME_KEY, theme); } catch {}
+  updateThemeColor();
+  const grid = $('themeGrid');
+  if (grid) {
+    grid.querySelectorAll('[data-theme-id]').forEach((btn) => {
+      const on = btn.dataset.themeId === theme;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  if (opts.toast) {
+    const t = THEMES.find((x) => x.id === theme);
+    toast('已切换风格：' + (t ? t.name : theme), 2000);
+  }
 }
 
 async function deviceFetch(dev, path, options = {}) {
@@ -1713,6 +1776,8 @@ async function resyncPush() {
 // ---------------- UI bindings ----------------
 
 function openSettings() {
+  renderThemeGrid();
+  updateThemeColor();
   $('settingsOverlay').classList.remove('hidden');
   updateDeviceUI();
   updateNotifyStatus();
@@ -1736,6 +1801,11 @@ $('btnRefresh').addEventListener('click', async () => {
   if (ok) await loadSessions();
 });
 $('btnSettings').addEventListener('click', openSettings);
+$('themeGrid').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-theme-id]');
+  if (!btn) return;
+  applyTheme(btn.dataset.themeId, { toast: true });
+});
 $('btnCloseSettings').addEventListener('click', closeSettings);
 $('settingsOverlay').addEventListener('click', (e) => { if (e.target === $('settingsOverlay')) closeSettings(); });
 $('btnDevices').addEventListener('click', openDeviceSheet);
@@ -1980,6 +2050,8 @@ async function bootstrapPrimaryDevice(tok) {
 }
 
 async function init() {
+  renderThemeGrid();
+  applyTheme(localStorage.getItem(THEME_KEY) || document.documentElement.dataset.theme || 'auto');
   $('authOverlay').classList.add('hidden');
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
@@ -2007,5 +2079,10 @@ async function init() {
   checkConnection();
   route();
 }
+
+try {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (mq && mq.addEventListener) mq.addEventListener('change', updateThemeColor);
+} catch {}
 
 init();

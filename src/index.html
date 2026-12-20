@@ -3,8 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no,interactive-widget=resizes-content">
-  <meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0a1020" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" id="themeColorMeta" content="#f3f5f9">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('mykkcode.theme') || 'auto';
+        var allowed = { auto: 1, aurora: 1, midnight: 1, forest: 1, amber: 1, violet: 1, sakura: 1 };
+        document.documentElement.dataset.theme = allowed[saved] ? saved : 'auto';
+      } catch (e) {}
+    })();
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="ICODE">
@@ -22,8 +30,11 @@
         <div class="header-top">
           <div class="brand">
             <div class="logo" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m8 9-3 3 3 3"/><path d="m16 9 3 3-3 3"/><path d="m13.5 6-3 12"/>
+              <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <ellipse cx="12" cy="12" rx="10.2" ry="5.1" transform="rotate(-24 12 12)" stroke-width="1.05" opacity=".55"/>
+                <path d="M9.2 8.2v7.6" stroke-width="2.35"/>
+                <path d="M16.2 9.5a4.35 4.35 0 1 0 .1 5.1" stroke-width="2.05"/>
+                <path d="M19 4.6l.55 1.35 1.35.55-1.35.55L19 8.4l-.55-1.35-1.35-.55 1.35-.55z" fill="currentColor" stroke="none"/>
               </svg>
             </div>
             <div>
@@ -127,6 +138,11 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
       </div>
+      <div class="theme-section">
+        <div class="setting-title">界面风格</div>
+        <div class="setting-desc">选择喜欢的软件配色，立即生效并记住。</div>
+        <div id="themeGrid" class="theme-grid"></div>
+      </div>
       <div class="setting-row">
         <div>
           <div class="setting-title">手机通知</div>
@@ -158,7 +174,7 @@
       <p class="hint">点击会话页顶部模型条可切换当前会话模型；新建会话时可选择电脑目录和模型。</p>
       <p class="hint">图片/文件：点输入框右侧回形针添加，支持相册、拍照和文件，单文件约 15MB。</p>
       <p class="hint">iPhone 需 iOS 16.4+：先分享 → 添加到主屏幕，再从主屏幕图标打开并允许通知。</p>
-      <p class="hint">ICODE v0.4.0 · 多电脑版</p>
+      <p class="hint">ICODE v0.5.0 · 多电脑版</p>
     </div>
   </div>
 
