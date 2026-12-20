@@ -276,8 +276,11 @@ function shrinkNode(node, stats) {
 async function proxyRaw(req, res, targetPath) {
   const up = resolveUpstream();
   const headers = {};
+  const stripHeaders = ['host', 'connection', 'authorization', 'accept-encoding', 'content-length',
+    'origin', 'referer', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-fetch-user'];
   for (const [k, v] of Object.entries(req.headers)) {
-    if (['host', 'connection', 'authorization', 'accept-encoding', 'content-length'].includes(k.toLowerCase())) continue;
+    if (stripHeaders.includes(k.toLowerCase())) continue;
+    if (k.toLowerCase().startsWith('x-forwarded-') || k.toLowerCase().startsWith('tailscale-')) continue;
     headers[k] = v;
   }
   headers['accept-encoding'] = 'identity';
@@ -293,6 +296,14 @@ async function proxyRaw(req, res, targetPath) {
     path: targetPath,
     headers
   }, (upRes) => {
+    if (upRes.statusCode >= 400) {
+      const dbg = {};
+      for (const k of Object.keys(req.headers)) {
+        if (k === 'authorization') continue;
+        dbg[k] = req.headers[k];
+      }
+      log('proxy status', upRes.statusCode, req.method, targetPath, 'reqHeaders=', JSON.stringify(dbg));
+    }
     const outHeaders = {};
     for (const [k, v] of Object.entries(upRes.headers)) {
       if (['connection', 'transfer-encoding', 'content-length', 'content-encoding'].includes(k.toLowerCase())) continue;
