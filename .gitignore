@@ -1,0 +1,22 @@
+# 本地配置与密钥
+config.json
+.env
+data/
+logs/
+pairing/
+*.log
+*.bak
+backup_public_v1/
+.test-device-b/
+
+# 依赖与缓存
+node_modules/
+.npm-cache/
+.cache/
+tmp/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

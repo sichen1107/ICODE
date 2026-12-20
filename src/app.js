@@ -1,0 +1,1337 @@
+'use strict';
+import { renderMarkdown } from './markdown.js';
+
+const $ = (id) => document.getElementById(id);
+
+const LS_OLD_TOKEN = 'mykkcode.token';
+const LS_DEVICES = 'mykkcode.devices.v1';
+const LS_ACTIVE = 'mykkcode.activeDevice';
+const CACHE_SESSIONS_PREFIX = 'mykkcode.sessions.v3.';
+const CACHE_MSGS_PREFIX = 'mykkcode.msgs.v3.';
+const CHAT_TURN_LIMIT = 3;
+
+let pendingToken = localStorage.getItem(LS_OLD_TOKEN) || '';
+let devices = [];
+let activeDeviceId = '';
+let pushPublicKey = '';
+let syncKey = {};
+let sessions = [];
+let sessionQuery = '';
+let listScope = 'recent';
+let listSeq = 0;
+let currentSessionId = '';
+let currentSessionTitle = '';
+let currentSessionBusy = false;
+let chatShowAll = false;
+let chatTimer = null;
+let listTimer = null;
+let refreshSeq = 0;
+let loadingChat = false;
+let lastChatSignature = '';
+let sending = false;
+
+// ---- pairing token bootstrap (supports /?token=xxx and /pair/xxx) ----
+(function bootstrapToken() {
+  const u = new URL(location.href);
+  const pairMatch = location.pathname.match(/^\/pair\/([^/]+)\/?$/);
+  const pathToken = pairMatch ? decodeURIComponent(pairMatch[1]) : '';
+  const t = u.searchParams.get('token') || pathToken;
+  if (t) {
+    pendingToken = t;
+    localStorage.setItem(LS_OLD_TOKEN, t);
+  }
+})();
+
+function readJson(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v == null ? fallback : v; } catch { return fallback; }
+}
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+function loadDevices() {
+  const saved = readJson(LS_DEVICES, []);
+  devices = Array.isArray(saved) ? saved.filter((d) => d && d.baseUrl && d.token) : [];
+  activeDeviceId = localStorage.getItem(LS_ACTIVE) || '';
+}
+function saveDevices() { writeJson(LS_DEVICES, devices); }
+function saveActive() { try { localStorage.setItem(LS_ACTIVE, activeDeviceId || ''); } catch {} }
+
+function normBase(u) { return String(u || '').replace(/\/+$/, ''); }
+function deviceHost(d) { try { return new URL(d.baseUrl).host; } catch { return d.baseUrl || ''; } }
+function activeDevice() { return devices.find((d) => d.id === activeDeviceId) || null; }
+function primaryDevice() { return devices.find((d) => normBase(d.baseUrl) === location.origin) || null; }
+
+function toast(msg, ms = 2600) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+async function deviceFetch(dev, path, options = {}) {
+  if (!dev) throw new Error('未选择电脑');
+  const headers = { ...(options.headers || {}), Authorization: 'Bearer ' + dev.token };
+  if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  const res = await fetch(normBase(dev.baseUrl) + path, { ...options, headers });
+  if (res.status === 401) {
+    if (normBase(dev.baseUrl) === location.origin) $('authOverlay').classList.remove('hidden');
+    throw new Error('Token 无效或未配置');
+  }
+  return res;
+}
+
+async function deviceJson(dev, path, options = {}) {
+  const res = await deviceFetch(dev, path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function api(path, options = {}) {
+  return deviceFetch(activeDevice(), path, options);
+}
+function apiJson(path, options = {}) {
+  return deviceJson(activeDevice(), path, options);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function formatRelative(ms) {
+  if (!ms) return '';
+  const diff = Date.now() - ms;
+  if (diff < 60000) return '刚刚';
+  if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
+  if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
+  const d = new Date(ms);
+  const now = new Date();
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  if (d.getFullYear() === now.getFullYear()) return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hm;
+  return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
+}
+function formatClock(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+function basename(p) {
+  if (!p) return '';
+  const parts = String(p).split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] || p;
+}
+function shortDir(p) {
+  if (!p) return '';
+  const parts = String(p).split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 2) return p;
+  return '…\\' + parts.slice(-2).join('\\');
+}
+function setConnection(ok, text) {
+  const dot = $('connDot');
+  dot.className = 'conn-dot ' + (ok ? 'ok' : 'err');
+  $('connLabel').textContent = text;
+}
+
+// ---------------- Device management ----------------
+
+function updateDeviceUI() {
+  const d = activeDevice();
+  $('activeDeviceName').textContent = d ? (d.name || '电脑') : '选择电脑';
+  $('activeDeviceHost').textContent = d
+    ? deviceHost(d) + (devices.length > 1 ? ` · 共 ${devices.length} 台` : '')
+    : '';
+  $('deviceInfo').textContent = d ? `${d.name || '电脑'} · ${deviceHost(d)}` : '未添加电脑';
+  document.title = d ? `ICODE · ${d.name || '电脑'}` : 'ICODE';
+}
+
+function chatSubText(dir) {
+  const dev = activeDevice();
+  const prefix = dev && dev.name ? dev.name + ' · ' : '';
+  return prefix + shortDir(dir || '');
+}
+
+function renderDeviceList() {
+  const box = $('deviceList');
+  if (!devices.length) {
+    box.innerHTML = '<div class="setting-desc">还没有添加电脑</div>';
+    return;
+  }
+  const primaryBase = location.origin;
+  box.innerHTML = devices.map((d) => {
+    const active = d.id === activeDeviceId;
+    const isPrimary = normBase(d.baseUrl) === primaryBase;
+    return `<div class="device-row${active ? ' active' : ''}" data-id="${esc(d.id)}">
+      <div class="device-row-main">
+        <div class="device-avatar">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        </div>
+        <div class="device-meta">
+          <div class="device-name-row"><span class="device-name">${esc(d.name || '电脑')}</span>${isPrimary ? '<span class="device-badge">本机</span>' : ''}</div>
+          <div class="device-host">${esc(deviceHost(d))}</div>
+        </div>
+      </div>
+      <div class="device-row-actions">
+        ${active ? '<span class="device-check">✓</span>' : ''}
+        <button class="device-edit" data-edit="${esc(d.id)}" type="button">改名</button>
+        ${isPrimary ? '' : `<button class="device-del" data-del="${esc(d.id)}" type="button">删除</button>`}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function openDeviceSheet() {
+  renderDeviceList();
+  $('newDeviceLink').value = '';
+  $('deviceOverlay').classList.remove('hidden');
+}
+function closeDeviceSheet() { $('deviceOverlay').classList.add('hidden'); }
+
+let renameTargetId = '';
+function openRenameDialog(dev) {
+  renameTargetId = dev.id;
+  $('renameInput').value = dev.name || '';
+  $('renameOverlay').classList.remove('hidden');
+  setTimeout(() => {
+    try { $('renameInput').focus(); $('renameInput').select(); } catch {}
+  }, 120);
+}
+function closeRenameDialog() {
+  $('renameOverlay').classList.add('hidden');
+  renameTargetId = '';
+}
+async function saveRename() {
+  const name = $('renameInput').value.trim();
+  if (!name) return toast('请输入电脑名称');
+  if (name.length > 40) return toast('名称最多 40 个字');
+  const dev = devices.find((d) => d.id === renameTargetId);
+  if (!dev) { closeRenameDialog(); return; }
+  dev.name = name;
+  dev.customName = true;
+  saveDevices();
+  updateDeviceUI();
+  renderDeviceList();
+  closeRenameDialog();
+  let synced = false;
+  try {
+    await deviceJson(dev, '/api/device/name', { method: 'POST', body: JSON.stringify({ name }) });
+    synced = true;
+  } catch (e) {
+    console.warn('sync device name failed:', e.message);
+  }
+  toast(synced ? '已修改为：' + name : '已在本机保存，电脑端同步失败', synced ? 2500 : 4000);
+}
+
+function resetDeviceScopedState() {
+  clearChatTimer(); clearListTimer();
+  refreshSeq += 1; listSeq += 1;
+  sessions = [];
+  sessionQuery = '';
+  listScope = 'recent';
+  currentSessionId = '';
+  currentSessionTitle = '';
+  currentSessionBusy = false;
+  lastChatSignature = '';
+  chatShowAll = false;
+  $('searchInput').value = '';
+  document.querySelectorAll('.scope-tab').forEach((btn) => {
+    const active = btn.dataset.scope === 'recent';
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  closeSessionOnly();
+  updateChatModeUI();
+}
+
+function closeSessionOnly() {
+  clearChatTimer();
+  currentSessionId = '';
+  currentSessionTitle = '';
+  lastChatSignature = '';
+}
+
+function applyActiveDevice(id) {
+  if (!devices.some((d) => d.id === id)) return false;
+  activeDeviceId = id;
+  saveActive();
+  resetDeviceScopedState();
+  updateDeviceUI();
+  checkConnection();
+  return true;
+}
+
+function selectDevice(id) {
+  closeDeviceSheet();
+  if (id === activeDeviceId) return;
+  if (!applyActiveDevice(id)) return;
+  toast('已切换到 ' + (activeDevice().name || '电脑'));
+  if (location.hash === '#/' || location.hash === '') route();
+  else location.hash = '#/';
+}
+
+async function removeDevice(id) {
+  const d = devices.find((x) => x.id === id);
+  if (!d || normBase(d.baseUrl) === location.origin) return;
+  if (!confirm(`删除电脑「${d.name || deviceHost(d)}」？`)) return;
+  devices = devices.filter((x) => x.id !== id);
+  saveDevices();
+  if (activeDeviceId === id) {
+    const primary = primaryDevice() || devices[0];
+    if (primary) {
+      applyActiveDevice(primary.id);
+      route();
+    } else {
+      updateDeviceUI();
+      renderDeviceList();
+      $('authOverlay').classList.remove('hidden');
+    }
+  } else {
+    renderDeviceList();
+  }
+  toast('已删除电脑');
+}
+
+async function syncVapidToDevice(dev) {
+  if (normBase(dev.baseUrl) === location.origin) return;
+  const primary = primaryDevice();
+  if (!primary) return;
+  const cacheKey = primary.id + '>' + dev.id;
+  let keys = syncKey[cacheKey];
+  if (!keys) {
+    keys = await deviceJson(primary, '/api/vapid/export');
+    syncKey[cacheKey] = keys;
+  }
+  await deviceJson(dev, '/api/vapid/import', { method: 'POST', body: JSON.stringify(keys) });
+}
+
+async function syncCurrentSubscriptionToDevice(dev, sub) {
+  if (sub) await syncVapidToDevice(dev);
+  if (sub) {
+    await deviceJson(dev, '/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ subscription: sub })
+    });
+  }
+}
+
+async function addDeviceFromLink() {
+  const raw = $('newDeviceLink').value.trim();
+  if (!raw) return toast('请粘贴另一台电脑的配对链接');
+  let u;
+  try { u = new URL(raw); } catch { return toast('配对链接格式不正确'); }
+  let newToken = u.searchParams.get('token');
+  if (!newToken) {
+    const m = u.pathname.match(/\/pair\/([^/]+)/);
+    if (m) newToken = decodeURIComponent(m[1]);
+  }
+  if (!newToken) return toast('配对链接中缺少 Token');
+  const baseUrl = u.origin;
+  if (location.protocol === 'https:' && u.protocol === 'http:') {
+    return toast('电脑地址必须是 HTTPS（Tailscale Funnel）', 4000);
+  }
+  const btn = $('btnAddDevice');
+  const restore = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '连接中…';
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    let res;
+    try {
+      res = await fetch(baseUrl + '/api/ping', {
+        headers: { Authorization: 'Bearer ' + newToken },
+        signal: ctrl.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!res.ok) throw new Error(res.status === 401 ? 'Token 无效' : ('HTTP ' + res.status));
+    const info = await res.json();
+    if (!info.ok) throw new Error('对方不是 ICODE Agent');
+    const dev = {
+      id: info.deviceId || ('device-' + Date.now()),
+      name: info.deviceName || u.hostname,
+      baseUrl,
+      token: newToken
+    };
+    const idx = devices.findIndex((d) => d.id === dev.id || normBase(d.baseUrl) === baseUrl);
+    if (idx >= 0) {
+      if (devices[idx].customName && devices[idx].name) {
+        dev.name = devices[idx].name;
+        dev.customName = true;
+      }
+      devices[idx] = dev;
+    } else devices.push(dev);
+    saveDevices();
+    // If notifications are already enabled on this phone, register this phone's subscription on the new PC too.
+    try {
+      if ('serviceWorker' in navigator && 'PushManager' in window) {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        await syncCurrentSubscriptionToDevice(dev, sub);
+      }
+    } catch (e) {
+      console.warn('push sync to new device failed:', e.message);
+    }
+    $('newDeviceLink').value = '';
+    renderDeviceList();
+    toast('已添加电脑：' + dev.name);
+    closeDeviceSheet();
+    applyActiveDevice(dev.id);
+    if (location.hash === '#/' || location.hash === '') route();
+    else location.hash = '#/';
+  } catch (e) {
+    const msg = e.name === 'AbortError' ? '连接超时，请检查另一台电脑和 Funnel' : e.message;
+    toast('添加失败：' + msg, 4500);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = restore;
+  }
+}
+
+// ---------------- Routing ----------------
+
+function route() {
+  const hash = location.hash || '';
+  const dm = hash.match(/^#\/device\/([^/?#]+)\/session\/([^/?#]+)/);
+  if (dm) {
+    const did = decodeURIComponent(dm[1]);
+    const sid = decodeURIComponent(dm[2]);
+    if (did !== activeDeviceId && devices.some((d) => d.id === did)) applyActiveDevice(did);
+    if (sid !== currentSessionId) openSession(sid);
+    else showView('chat');
+    return;
+  }
+  const dOnly = hash.match(/^#\/device\/([^/?#]+)/);
+  if (dOnly) {
+    const did = decodeURIComponent(dOnly[1]);
+    if (did !== activeDeviceId && devices.some((d) => d.id === did)) applyActiveDevice(did);
+    closeSessionOnly();
+    showView('list');
+    return;
+  }
+  const sm = hash.match(/^#\/session\/([^/?#]+)/);
+  if (sm) {
+    const sid = decodeURIComponent(sm[1]);
+    if (sid !== currentSessionId) openSession(sid);
+    else showView('chat');
+    return;
+  }
+  closeSessionOnly();
+  showView('list');
+}
+
+function showView(name) {
+  for (const id of ['listView', 'chatView']) {
+    $(id).classList.toggle('active', id === (name === 'list' ? 'listView' : 'chatView'));
+  }
+  if (name === 'list') {
+    clearChatTimer();
+    loadSessions();
+    scheduleListRefresh();
+  } else {
+    clearListTimer();
+  }
+}
+
+function scheduleListRefresh() {
+  clearListTimer();
+  listTimer = setTimeout(async () => {
+    if (document.visibilityState === 'visible') await loadSessions(true);
+    if ($('listView').classList.contains('active')) scheduleListRefresh();
+  }, 8000);
+}
+function clearListTimer() { if (listTimer) { clearTimeout(listTimer); listTimer = null; } }
+function clearChatTimer() { if (chatTimer) { clearTimeout(chatTimer); chatTimer = null; } }
+
+async function checkConnection() {
+  const dev = activeDevice();
+  if (!dev) { setConnection(false, '未配置电脑'); return false; }
+  try {
+    const info = await apiJson('/api/ping');
+    if (dev.baseUrl === location.origin && info.deviceId && dev.id !== info.deviceId) {
+      const oldId = dev.id;
+      dev.id = info.deviceId;
+      if (activeDeviceId === oldId) activeDeviceId = dev.id;
+      saveDevices(); saveActive(); updateDeviceUI();
+    }
+    if (info.deviceName && !dev.customName && dev.name !== info.deviceName) {
+      dev.name = info.deviceName;
+      saveDevices();
+    }
+    setConnection(true, '已连接 · ' + (dev.name || '电脑'));
+    return true;
+  } catch (e) {
+    setConnection(false, e.message || '连接失败');
+    return false;
+  }
+}
+
+// ---------------- Session list ----------------
+
+function renderSessionSkeleton() {
+  $('sessionList').innerHTML = Array.from({ length: 5 }).map(() => `
+    <div class="session-card skeleton">
+      <div class="sk-avatar"></div>
+      <div class="sk-lines"><div class="sk-line w70"></div><div class="sk-line w45"></div></div>
+    </div>`).join('');
+}
+
+function unreadLabel(type) {
+  switch (type) {
+    case 'session.execution.succeeded': return '任务完成 · 待查看';
+    case 'session.execution.failed': return '任务失败 · 待查看';
+    case 'permission.asked':
+    case 'permission.v2.asked': return '需要权限确认';
+    case 'form.created':
+    case 'question.v2.asked': return '需要回答问题';
+    default: return '待查看';
+  }
+}
+
+function renderSessions() {
+  const box = $('sessionList');
+  const q = sessionQuery.trim().toLowerCase();
+  const rows = sessions.filter((s) => {
+    if (!q) return true;
+    const hay = [s.title || '', (s.location && s.location.directory) || '', s.id || ''].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  if (!rows.length) {
+    if (q) {
+      box.innerHTML = `<div class="empty-state"><div class="empty-icon">⌕</div><div class="empty-title">没有匹配的会话</div><div class="empty-sub">换个关键词试试</div></div>`;
+    } else {
+      box.innerHTML = `<div class="empty-state"><div class="empty-icon">✦</div><div class="empty-title">还没有会话</div><div class="empty-sub">点右下角 + 开始一个新任务</div></div>`;
+    }
+    return;
+  }
+  const unreadCount = rows.filter((s) => s.unread && s.unread.at).length;
+  const html = [];
+  html.push(`<div class="section-label">${listScope === 'all' ? '全部项目' : '最近 10 个'} <span class="section-count">${rows.length}</span>${unreadCount ? `<span class="unread-count">${unreadCount} 条待处理</span>` : ''}</div>`);
+  for (const s of rows) {
+    const title = s.title || '未命名任务';
+    const dir = (s.location && s.location.directory) || '';
+    const ts = (s.time && (s.time.updated || s.time.created)) || 0;
+    const busy = s.time && s.time.busy && s.time.idle && s.time.busy > s.time.idle;
+    const unread = s.unread && s.unread.at ? s.unread : null;
+    html.push(`
+      <div class="session-swipe" data-sid="${esc(s.id)}">
+        <button class="swipe-delete" data-del="${esc(s.id)}" data-title="${esc(title)}" type="button">删除</button>
+        <button class="session-card${busy ? ' is-busy' : ''}${unread ? ' is-unread' : ''}" data-sid="${esc(s.id)}">
+          <span class="session-avatar">${busy ? '<span class="pulse-dot"></span>' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 8h10M7 12h6" stroke-linecap="round"/><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg>'}</span>
+          <span class="session-body">
+            <span class="session-title">${esc(title)}</span>
+            <span class="session-meta">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+              <span class="session-dir">${esc(basename(dir) || s.id)}</span>
+            </span>
+          </span>
+          <span class="session-side">
+            ${unread ? `<span class="unread-pill">${esc(unreadLabel(unread.type))}</span>` : ''}
+            <span class="session-time">${esc(formatRelative(ts))}</span>
+          </span>
+        </button>
+      </div>`);
+  }
+  box.innerHTML = html.join('');
+  box.querySelectorAll('.session-swipe').forEach((wrap) => {
+    const card = wrap.querySelector('.session-card');
+    const sid = wrap.dataset.sid;
+    const title = wrap.querySelector('.session-title').textContent;
+    setupSwipe(wrap, card, sid, title);
+    const delBtn = wrap.querySelector('.swipe-delete');
+    if (delBtn) delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteTask(sid, title);
+    });
+  });
+}
+
+let swipeOpenWrap = null;
+let swipeSuppressUntil = 0;
+let confirmResolve = null;
+
+function closeSwipeWrap(wrap) {
+  if (!wrap) return;
+  wrap.classList.remove('is-open');
+  const card = wrap.querySelector('.session-card');
+  if (card) card.style.transform = '';
+  if (swipeOpenWrap === wrap) swipeOpenWrap = null;
+}
+function closeAllSwipes(except = null) {
+  document.querySelectorAll('.session-swipe.is-open').forEach((w) => {
+    if (w !== except) closeSwipeWrap(w);
+  });
+}
+
+function setupSwipe(wrap, card, sid, title) {
+  const ACTION_W = 92;
+  let state = null;
+  card.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const base = wrap.classList.contains('is-open') ? -ACTION_W : 0;
+    state = { id: e.pointerId, x: e.clientX, y: e.clientY, base, cur: base, horiz: null, moved: false, captured: false };
+    card.style.transition = 'none';
+  });
+  card.addEventListener('pointermove', (e) => {
+    if (!state || e.pointerId !== state.id) return;
+    const dx = e.clientX - state.x;
+    const dy = e.clientY - state.y;
+    if (state.horiz === null) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      state.horiz = Math.abs(dx) > Math.abs(dy) * 1.15;
+      if (!state.horiz) {
+        card.style.transition = '';
+        state = null;
+        return;
+      }
+      if (!state.captured) {
+        try { card.setPointerCapture(e.pointerId); state.captured = true; } catch {}
+      }
+    }
+    if (!state.horiz) return;
+    state.moved = true;
+    const nx = Math.max(-112, Math.min(0, state.base + dx));
+    state.cur = nx;
+    card.style.transition = 'none';
+    card.style.transform = `translateX(${nx}px)`;
+  });
+  const finish = (e) => {
+    if (!state) return;
+    if (e && e.pointerId !== undefined && e.pointerId !== state.id) return;
+    const st = state;
+    state = null;
+    card.style.transition = '';
+    if (st.horiz) {
+      if (st.moved) swipeSuppressUntil = Date.now() + 350;
+      if (st.cur <= -ACTION_W * 0.45) {
+        closeAllSwipes(wrap);
+        wrap.classList.add('is-open');
+        card.style.transform = `translateX(-${ACTION_W}px)`;
+        swipeOpenWrap = wrap;
+      } else {
+        closeSwipeWrap(wrap);
+      }
+    } else {
+      card.style.transform = st.base ? `translateX(-${ACTION_W}px)` : '';
+    }
+  };
+  card.addEventListener('pointerup', finish);
+  card.addEventListener('pointercancel', finish);
+  card.addEventListener('click', (e) => {
+    if (Date.now() < swipeSuppressUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (wrap.classList.contains('is-open')) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSwipeWrap(wrap);
+      return;
+    }
+    closeAllSwipes();
+    location.hash = '#/device/' + encodeURIComponent(activeDeviceId) + '/session/' + encodeURIComponent(sid);
+  });
+}
+
+function askConfirm(title, desc, okText = '删除') {
+  $('confirmTitle').textContent = title;
+  $('confirmDesc').textContent = desc || '';
+  $('btnConfirmOk').textContent = okText;
+  $('confirmOverlay').classList.remove('hidden');
+  return new Promise((resolve) => { confirmResolve = resolve; });
+}
+function settleConfirm(value) {
+  $('confirmOverlay').classList.add('hidden');
+  if (confirmResolve) {
+    const fn = confirmResolve;
+    confirmResolve = null;
+    fn(value);
+  }
+}
+
+async function deleteTask(sid, title) {
+  closeAllSwipes();
+  const ok = await askConfirm(
+    '删除任务？',
+    `确定删除「${title || sid}」吗？\n会同时从当前电脑的 OpenCode 中删除该会话，无法恢复。`,
+    '删除'
+  );
+  if (!ok) return;
+  try {
+    await apiJson('/api/session/' + encodeURIComponent(sid), { method: 'DELETE' });
+    const devId = activeDeviceId;
+    sessions = sessions.filter((s) => s.id !== sid);
+    for (const scope of ['recent', 'all']) {
+      const key = CACHE_SESSIONS_PREFIX + devId + '.' + scope;
+      const cached = readCache(key);
+      if (Array.isArray(cached)) writeCache(key, cached.filter((s) => s.id !== sid));
+    }
+    for (const mode of ['recent', 'all']) {
+      try { localStorage.removeItem(CACHE_MSGS_PREFIX + devId + '.' + sid + '.' + mode); } catch {}
+    }
+    writeCache(sessionsCacheKey(listScope), sessions);
+    renderSessions();
+    toast('任务已删除');
+  } catch (e) {
+    toast('删除失败：' + e.message, 4000);
+  }
+}
+
+function deviceKey() { return activeDeviceId || 'nodevice'; }
+function sessionsCacheKey(scope = listScope) { return CACHE_SESSIONS_PREFIX + deviceKey() + '.' + scope; }
+function msgsCacheKey(sid, mode) { return CACHE_MSGS_PREFIX + deviceKey() + '.' + sid + '.' + (mode || 'recent'); }
+
+function readCache(key) {
+  try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; }
+}
+function writeCache(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} }
+function pruneMessageCaches(keepKey) {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CACHE_MSGS_PREFIX) && k !== keepKey) keys.push(k);
+    }
+    for (const k of keys.slice(0, Math.max(0, keys.length - 11))) localStorage.removeItem(k);
+  } catch {}
+}
+
+async function loadSessions(silent = false) {
+  const seq = ++listSeq;
+  const scope = listScope;
+  const devId = activeDeviceId;
+  if (!silent) {
+    const cached = readCache(sessionsCacheKey(scope));
+    if (Array.isArray(cached) && cached.length) {
+      sessions = cached;
+      renderSessions();
+    } else {
+      sessions = [];
+      renderSessionSkeleton();
+    }
+  }
+  try {
+    const data = await apiJson('/api/session?scope=' + encodeURIComponent(scope));
+    if (seq !== listSeq || scope !== listScope || devId !== activeDeviceId) return;
+    sessions = Array.isArray(data.data) ? data.data : [];
+    writeCache(sessionsCacheKey(scope), sessions);
+    renderSessions();
+  } catch (e) {
+    if (seq !== listSeq || scope !== listScope || devId !== activeDeviceId) return;
+    if (!silent) {
+      sessions = [];
+      $('sessionList').innerHTML = `<div class="empty-state"><div class="empty-icon">!</div><div class="empty-title">加载失败</div><div class="empty-sub">${esc(e.message)}</div><button class="retry-btn" onclick="location.reload()">重试</button></div>`;
+    }
+  }
+}
+
+let lastReadPostAt = 0;
+
+async function markSessionRead(sid, force = false) {
+  const dev = activeDevice();
+  if (!dev || !sid) return;
+  const now = Date.now();
+  if (!force && now - lastReadPostAt < 3000) return;
+  lastReadPostAt = now;
+  const devId = dev.id;
+  try {
+    await deviceJson(dev, '/api/unread/read', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: sid })
+    });
+  } catch {
+    return;
+  }
+  // Clear cached unread flags for this device so returning to the list is immediate.
+  for (const scope of ['recent', 'all']) {
+    const key = CACHE_SESSIONS_PREFIX + devId + '.' + scope;
+    const cached = readCache(key);
+    if (Array.isArray(cached)) {
+      let changed = false;
+      cached.forEach((s) => { if (s.id === sid && s.unread) { s.unread = null; changed = true; } });
+      if (changed) writeCache(key, cached);
+    }
+  }
+  if (activeDeviceId === devId) {
+    let changed = false;
+    sessions.forEach((s) => { if (s.id === sid && s.unread) { s.unread = null; changed = true; } });
+    if (changed) {
+      writeCache(sessionsCacheKey(listScope), sessions);
+      if ($('listView').classList.contains('active')) renderSessions();
+    }
+  }
+}
+
+function setListScope(scope) {
+  if (scope !== 'recent' && scope !== 'all') return;
+  if (scope === listScope && sessions.length) return;
+  listScope = scope;
+  document.querySelectorAll('.scope-tab').forEach((btn) => {
+    const active = btn.dataset.scope === scope;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  sessions = [];
+  loadSessions(false);
+}
+
+// ---------------- Chat ----------------
+
+function updateChatModeUI() {
+  $('chatModeLabel').textContent = chatShowAll ? '已加载全部对话（最多最近 2000 条）' : '仅显示最近 3 轮对话';
+  $('btnToggleTurns').textContent = chatShowAll ? '只看最近 3 轮' : '查看全部对话';
+}
+
+function openSession(sid) {
+  currentSessionId = sid;
+  currentSessionTitle = '';
+  currentSessionBusy = false;
+  chatShowAll = false;
+  lastChatSignature = '';
+  updateChatModeUI();
+  showView('chat');
+  const cachedMeta = sessions.find((x) => x.id === sid);
+  if (cachedMeta) {
+    currentSessionTitle = cachedMeta.title || '未命名任务';
+    $('chatTitle').textContent = currentSessionTitle;
+    $('chatSub').textContent = chatSubText((cachedMeta.location && cachedMeta.location.directory) || '');
+  } else {
+    $('chatTitle').textContent = '加载中…';
+    $('chatSub').textContent = chatSubText('');
+  }
+  const cached = readCache(msgsCacheKey(sid, 'recent'));
+  if (cached && Array.isArray(cached.rows)) {
+    if (!cachedMeta && cached.title) {
+      currentSessionTitle = cached.title;
+      $('chatTitle').textContent = cached.title;
+      $('chatSub').textContent = chatSubText(cached.dir || '');
+    }
+    lastChatSignature = '';
+    renderMessages(cached.rows, true);
+  } else {
+    $('messageList').innerHTML = '<div class="chat-loading"><span class="spinner"></span><span>正在加载最近 3 轮…</span></div>';
+  }
+  markSessionRead(sid, true);
+  refreshSession(true);
+}
+
+async function toggleChatTurns() {
+  if (!currentSessionId) return;
+  chatShowAll = !chatShowAll;
+  updateChatModeUI();
+  lastChatSignature = '';
+  const sid = currentSessionId;
+  const cached = readCache(msgsCacheKey(sid, chatShowAll ? 'all' : 'recent'));
+  if (cached && Array.isArray(cached.rows)) {
+    renderMessages(cached.rows, true);
+  } else {
+    $('messageList').innerHTML = `<div class="chat-loading"><span class="spinner"></span><span>${chatShowAll ? '正在加载全部对话…' : '正在加载最近 3 轮…'}</span></div>`;
+  }
+  refreshSession(true);
+}
+
+function scheduleChatRefresh() {
+  clearChatTimer();
+  if (!currentSessionId) return;
+  const delay = currentSessionBusy ? (chatShowAll ? 2500 : 1500) : (chatShowAll ? 7000 : 4000);
+  chatTimer = setTimeout(async () => {
+    if (document.visibilityState === 'visible' && currentSessionId) await refreshSession(false);
+    if (currentSessionId) scheduleChatRefresh();
+  }, delay);
+}
+
+async function refreshSession(force) {
+  const sid = currentSessionId;
+  if (!sid) return;
+  loadingChat = true;
+  const seq = ++refreshSeq;
+  const modeAll = chatShowAll;
+  const devId = activeDeviceId;
+  const cacheKey = msgsCacheKey(sid, modeAll ? 'all' : 'recent');
+  try {
+    const [msgData, sessionData] = await Promise.all([
+      apiJson(`/api/session/${encodeURIComponent(sid)}/message?order=asc&turns=${modeAll ? 'all' : CHAT_TURN_LIMIT}`),
+      apiJson(`/api/session/${encodeURIComponent(sid)}`).catch(() => null)
+    ]);
+    if (seq !== refreshSeq || sid !== currentSessionId || modeAll !== chatShowAll || devId !== activeDeviceId) return;
+    if (sessionData && sessionData.data) {
+      const s = sessionData.data;
+      currentSessionTitle = s.title || '未命名任务';
+      $('chatTitle').textContent = currentSessionTitle;
+      const dir = (s.location && s.location.directory) || '';
+      $('chatSub').textContent = chatSubText(dir);
+      currentSessionBusy = !!(s.time && s.time.busy && s.time.idle && s.time.busy > s.time.idle);
+      $('typingBar').classList.toggle('hidden', !currentSessionBusy);
+    }
+    const rows = Array.isArray(msgData.data) ? msgData.data : [];
+    const sigParts = rows.map((m) => {
+      const contentSig = Array.isArray(m.content)
+        ? m.content.map((c) => c.type + ':' + ((c.text || '').length) + ':' + (c.name || '')).join(',')
+        : '';
+      return [m.id, m.type, m.time && (m.time.streamed || m.time.created), contentSig, m.text ? m.text.length : 0, m.outcome || ''].join('~');
+    });
+    const sig = sigParts.join('|');
+    if (!force && sig === lastChatSignature) return;
+    lastChatSignature = sig;
+    renderMessages(rows, force);
+    if (document.visibilityState === 'visible') markSessionRead(sid);
+    const payload = { rows, title: currentSessionTitle, dir: (sessionData && sessionData.data && sessionData.data.location && sessionData.data.location.directory) || '', at: Date.now() };
+    if (modeAll) {
+      if (sig.length < 500000) writeCache(cacheKey, payload);
+    } else {
+      writeCache(cacheKey, payload);
+    }
+    pruneMessageCaches(cacheKey);
+    scheduleChatRefresh();
+  } catch (e) {
+    if (seq !== refreshSeq || sid !== currentSessionId || devId !== activeDeviceId) return;
+    if (force) {
+      $('messageList').innerHTML = `<div class="empty-state"><div class="empty-icon">!</div><div class="empty-title">消息加载失败</div><div class="empty-sub">${esc(e.message)}</div></div>`;
+    }
+  } finally {
+    loadingChat = false;
+  }
+}
+
+function renderMessages(rows, forceBottom) {
+  const box = $('messageList');
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 180;
+  const blocks = [];
+  for (const m of rows) {
+    if (!m || typeof m !== 'object') continue;
+    const ts = m.time && m.time.created;
+    if (m.type === 'user') {
+      const text = m.text || collectText(m.content);
+      if (!text) continue;
+      blocks.push(`<div class="msg user"><div class="bubble user-bubble"><div class="plain-text">${esc(text)}</div><div class="msg-time">${esc(formatClock(ts))}</div></div></div>`);
+      continue;
+    }
+    if (m.type === 'assistant') {
+      const texts = [];
+      const tools = [];
+      for (const part of (m.content || [])) {
+        if (!part) continue;
+        if (part.type === 'text' && part.text && part.text.trim()) texts.push(part.text);
+        else if (part.type === 'tool' && part.name) tools.push(part.name);
+      }
+      const text = texts.join('\n\n').trim();
+      if (!text && !tools.length) continue;
+      const toolChips = tools.length
+        ? `<div class="tool-row"><span class="tool-chip">工具 · ${esc([...new Set(tools)].join(' / '))}</span></div>`
+        : '';
+      const body = text
+        ? `<div class="markdown">${renderMarkdown(text)}</div>`
+        : `<div class="muted-line">正在调用工具…</div>`;
+      blocks.push(`<div class="msg assistant"><div class="bubble assistant-bubble">${toolChips}${body}<div class="msg-time">${esc(formatClock(ts))}</div></div></div>`);
+    }
+  }
+  if (!blocks.length) {
+    box.innerHTML = `<div class="empty-state"><div class="empty-icon">✦</div><div class="empty-title">暂无消息</div><div class="empty-sub">在下方输入指令开始对话</div></div>`;
+    return;
+  }
+  box.innerHTML = blocks.join('');
+  if (forceBottom || nearBottom) {
+    requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+  }
+}
+
+function collectText(content) {
+  if (!Array.isArray(content)) return '';
+  return content.filter((c) => c && c.type === 'text' && c.text).map((c) => c.text).join('\n');
+}
+
+async function sendPrompt() {
+  if (sending || !currentSessionId) return;
+  const input = $('promptInput');
+  const text = input.value.trim();
+  if (!text) return;
+  sending = true;
+  $('btnSend').disabled = true;
+  try {
+    await apiJson(`/api/session/${encodeURIComponent(currentSessionId)}/prompt`, {
+      method: 'POST',
+      body: JSON.stringify({ text })
+    });
+    input.value = '';
+    autoGrow();
+    currentSessionBusy = true;
+    $('typingBar').classList.remove('hidden');
+    scheduleChatRefresh();
+    setTimeout(() => refreshSession(false), 250);
+  } catch (e) {
+    toast('发送失败：' + e.message, 4000);
+  } finally {
+    sending = false;
+    $('btnSend').disabled = false;
+  }
+}
+
+async function createSession() {
+  try {
+    const res = await apiJson('/api/session', {
+      method: 'POST',
+      body: JSON.stringify({ title: '手机新任务' })
+    });
+    const sid = res.data && res.data.id;
+    if (!sid) throw new Error('未返回会话 ID');
+    location.hash = '#/device/' + encodeURIComponent(activeDeviceId) + '/session/' + encodeURIComponent(sid);
+  } catch (e) {
+    toast('创建失败：' + e.message, 4000);
+  }
+}
+
+function autoGrow() {
+  const el = $('promptInput');
+  el.style.height = 'auto';
+  el.style.height = Math.min(130, Math.max(42, el.scrollHeight)) + 'px';
+}
+
+// ---------------- Push ----------------
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function loadPushKey() {
+  try {
+    const r = await fetch(location.origin + '/api/push/public-key');
+    const j = await r.json();
+    pushPublicKey = j.key || '';
+  } catch {}
+}
+
+function standaloneMode() {
+  return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+}
+
+async function updateNotifyStatus() {
+  const status = $('notifyStatus');
+  const btn = $('btnTogglePush');
+  const standalone = standaloneMode();
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    status.textContent = standalone ? '当前系统不支持 Web Push' : 'iOS 请先“添加到主屏幕”，再从主屏幕打开（需 iOS 16.4+）';
+    btn.disabled = true;
+    return;
+  }
+  if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
+    status.textContent = '请先从主屏幕图标打开 App，再开启通知';
+    btn.disabled = true;
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    status.textContent = '通知权限已被拒绝，请到 iPhone 设置 → 通知中允许';
+    btn.textContent = '已拒绝';
+    btn.disabled = true;
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === 'granted') {
+      status.textContent = `已开启 · 将用于 ${devices.length} 台电脑的提醒`;
+      btn.textContent = '关闭通知';
+    } else {
+      status.textContent = '未开启（点击右侧按钮授权）';
+      btn.textContent = '开启通知';
+    }
+    btn.disabled = false;
+  } catch (e) {
+    status.textContent = '检测失败：' + e.message;
+    btn.disabled = false;
+    btn.textContent = '开启通知';
+  }
+}
+
+async function togglePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    toast('当前环境不支持 Web Push');
+    return;
+  }
+  const btn = $('btnTogglePush');
+  btn.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      for (const d of devices) {
+        await deviceJson(d, '/api/push/unsubscribe', {
+          method: 'POST',
+          body: JSON.stringify({ endpoint: existing.endpoint })
+        }).catch(() => {});
+      }
+      await existing.unsubscribe();
+      toast('已关闭通知');
+    } else {
+      if (Notification.permission === 'default') {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          toast('未获得通知权限');
+          return;
+        }
+      }
+      if (Notification.permission !== 'granted') {
+        toast('通知权限不可用');
+        return;
+      }
+      if (!pushPublicKey) await loadPushKey();
+      if (!pushPublicKey) throw new Error('未获取到 VAPID 公钥');
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(pushPublicKey)
+      });
+      let ok = 0;
+      let lastErr = '';
+      for (const d of devices) {
+        try {
+          await syncCurrentSubscriptionToDevice(d, sub);
+          ok += 1;
+        } catch (e) {
+          lastErr = e.message;
+        }
+      }
+      if (ok === 0) throw new Error(lastErr || '无法连接任何电脑');
+      toast(`通知已开启（${ok}/${devices.length} 台电脑）`, 3200);
+    }
+  } catch (e) {
+    toast('通知设置失败：' + e.message, 4000);
+  } finally {
+    btn.disabled = false;
+    await updateNotifyStatus();
+  }
+}
+
+async function testPush() {
+  try {
+    const j = await apiJson('/api/push/test', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: currentSessionId || '' })
+    });
+    if (!j.total) toast('这台电脑还没有订阅通知，请先开启通知', 3500);
+    else toast(`测试通知已发送（成功 ${j.sent}/${j.total}）`, 3500);
+  } catch (e) {
+    toast('测试通知失败：' + e.message, 4000);
+  }
+}
+
+// ---------------- UI bindings ----------------
+
+function openSettings() {
+  $('settingsOverlay').classList.remove('hidden');
+  updateDeviceUI();
+  updateNotifyStatus();
+}
+function closeSettings() { $('settingsOverlay').classList.add('hidden'); }
+
+$('btnConfirmCancel').addEventListener('click', () => settleConfirm(false));
+$('btnConfirmOk').addEventListener('click', () => settleConfirm(true));
+$('confirmOverlay').addEventListener('click', (e) => {
+  if (e.target === $('confirmOverlay')) settleConfirm(false);
+});
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest && !e.target.closest('.session-swipe')) closeAllSwipes();
+}, true);
+
+$('btnRefresh').addEventListener('click', async () => {
+  const ok = await checkConnection();
+  if (ok) await loadSessions();
+});
+$('btnSettings').addEventListener('click', openSettings);
+$('btnCloseSettings').addEventListener('click', closeSettings);
+$('settingsOverlay').addEventListener('click', (e) => { if (e.target === $('settingsOverlay')) closeSettings(); });
+$('btnDevices').addEventListener('click', openDeviceSheet);
+$('btnCloseDevices').addEventListener('click', closeDeviceSheet);
+$('btnManageDevices').addEventListener('click', () => { closeSettings(); openDeviceSheet(); });
+$('deviceOverlay').addEventListener('click', (e) => { if (e.target === $('deviceOverlay')) closeDeviceSheet(); });
+$('btnAddDevice').addEventListener('click', addDeviceFromLink);
+$('deviceList').addEventListener('click', (e) => {
+  const edit = e.target.closest('[data-edit]');
+  if (edit) {
+    e.stopPropagation();
+    const d = devices.find((x) => x.id === edit.dataset.edit);
+    if (d) openRenameDialog(d);
+    return;
+  }
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    e.stopPropagation();
+    removeDevice(del.dataset.del);
+    return;
+  }
+  const row = e.target.closest('.device-row');
+  if (!row) return;
+  selectDevice(row.dataset.id);
+});
+$('btnRenameCancel').addEventListener('click', closeRenameDialog);
+$('btnRenameSave').addEventListener('click', saveRename);
+$('renameOverlay').addEventListener('click', (e) => { if (e.target === $('renameOverlay')) closeRenameDialog(); });
+$('renameInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveRename(); }
+});
+$('btnNewSession').addEventListener('click', createSession);
+$('btnBack').addEventListener('click', () => { location.hash = '#/device/' + encodeURIComponent(activeDeviceId); });
+$('btnChatRefresh').addEventListener('click', () => refreshSession(true));
+$('btnToggleTurns').addEventListener('click', toggleChatTurns);
+$('btnSend').addEventListener('click', sendPrompt);
+$('scopeTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.scope-tab');
+  if (!btn) return;
+  setListScope(btn.dataset.scope);
+});
+$('btnTogglePush').addEventListener('click', togglePush);
+$('btnTestPush').addEventListener('click', testPush);
+$('promptInput').addEventListener('input', autoGrow);
+$('promptInput').addEventListener('focus', () => {
+  // Keep the newest messages visible and avoid iOS jumping the viewport to the top.
+  setTimeout(() => {
+    try { window.scrollTo(0, 0); } catch {}
+    const box = $('messageList');
+    if (box) box.scrollTop = box.scrollHeight;
+    syncVisualViewport();
+  }, 320);
+});
+$('promptInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    sendPrompt();
+  }
+});
+$('searchInput').addEventListener('input', (e) => {
+  sessionQuery = e.target.value;
+  renderSessions();
+});
+$('btnSaveToken').addEventListener('click', async () => {
+  const t = $('tokenInput').value.trim();
+  if (!t) return toast('请输入 Token');
+  pendingToken = t;
+  localStorage.setItem(LS_OLD_TOKEN, t);
+  $('authOverlay').classList.add('hidden');
+  await init();
+});
+
+window.addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') return;
+  if (currentSessionId) refreshSession(false);
+  else if ($('listView').classList.contains('active')) loadSessions(true);
+});
+
+let swRefreshing = false;
+function syncVisualViewport() {
+  const app = $('app');
+  const vv = window.visualViewport;
+  if (!app || !vv) return;
+  app.style.height = Math.round(vv.height) + 'px';
+  app.style.transform = `translateY(${Math.round(vv.offsetTop || 0)}px)`;
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', () => {
+    syncVisualViewport();
+    if (document.activeElement === $('promptInput')) {
+      setTimeout(() => {
+        const box = $('messageList');
+        if (box) box.scrollTop = box.scrollHeight;
+      }, 60);
+    }
+  });
+  window.visualViewport.addEventListener('scroll', syncVisualViewport);
+}
+window.addEventListener('resize', syncVisualViewport);
+window.addEventListener('orientationchange', () => setTimeout(syncVisualViewport, 300));
+syncVisualViewport();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swRefreshing) return;
+    swRefreshing = true;
+    location.reload();
+  });
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event.data || {};
+    if (data.type === 'navigate' && data.url) {
+      const hashIdx = String(data.url).indexOf('#');
+      const newHash = hashIdx >= 0 ? String(data.url).slice(hashIdx) : '#/';
+      if (location.hash !== newHash) location.hash = newHash;
+      else route();
+    }
+  });
+}
+
+async function bootstrapPrimaryDevice(tok) {
+  const baseUrl = location.origin;
+  let existing = devices.find((d) => normBase(d.baseUrl) === baseUrl);
+  if (existing && existing.token === tok && existing.id !== 'local') {
+    return;
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    let info;
+    try {
+      const res = await fetch(baseUrl + '/api/ping', { headers: { Authorization: 'Bearer ' + tok }, signal: ctrl.signal });
+      if (!res.ok) throw new Error(res.status === 401 ? 'Token 无效' : ('HTTP ' + res.status));
+      info = await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+    const oldId = existing && existing.id;
+    const dev = {
+      id: info.deviceId || oldId || ('local-' + Date.now()),
+      name: info.deviceName || (existing && existing.name) || '本机电脑',
+      baseUrl,
+      token: tok
+    };
+    if (existing) Object.assign(existing, dev); else devices.push(dev);
+    if (!activeDeviceId || !devices.some((d) => d.id === activeDeviceId) || activeDeviceId === oldId) {
+      if (!activeDeviceId || activeDeviceId === oldId) activeDeviceId = dev.id;
+    }
+    saveDevices(); saveActive();
+  } catch (e) {
+    if (!existing) {
+      const dev = { id: 'local-' + Date.now(), name: '本机电脑', baseUrl, token: tok };
+      devices.push(dev);
+      activeDeviceId = activeDeviceId || dev.id;
+      saveDevices(); saveActive();
+    }
+    console.warn('primary bootstrap ping failed:', e.message);
+  }
+}
+
+async function init() {
+  $('authOverlay').classList.add('hidden');
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((reg) => { try { reg.update(); } catch {} })
+      .catch((e) => console.warn('SW register failed', e));
+  }
+  loadDevices();
+  if (pendingToken) {
+    await bootstrapPrimaryDevice(pendingToken);
+    localStorage.removeItem(LS_OLD_TOKEN);
+    pendingToken = '';
+  }
+  if (!devices.length) {
+    $('authOverlay').classList.remove('hidden');
+    return;
+  }
+  if (!activeDeviceId || !devices.some((d) => d.id === activeDeviceId)) {
+    const primary = primaryDevice();
+    activeDeviceId = primary ? primary.id : devices[0].id;
+    saveActive();
+  }
+  updateDeviceUI();
+  loadPushKey();
+  checkConnection();
+  route();
+}
+
+init();

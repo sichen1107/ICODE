@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no,interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a1020" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ICODE">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/assets/app.4114eb21.css">
+  <title>ICODE</title>
+</head>
+<body>
+  <div id="app">
+    <section id="listView" class="view active">
+      <header class="app-header">
+        <div class="header-top">
+          <div class="brand">
+            <div class="logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m8 9-3 3 3 3"/><path d="m16 9 3 3-3 3"/><path d="m13.5 6-3 12"/>
+              </svg>
+            </div>
+            <div>
+              <div class="brand-title">ICODE</div>
+              <div class="conn"><span class="conn-dot" id="connDot"></span><span id="connLabel">连接中…</span></div>
+            </div>
+          </div>
+          <div class="top-actions">
+            <button id="btnRefresh" class="icon-btn" aria-label="刷新" title="刷新">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>
+            </button>
+            <button id="btnSettings" class="icon-btn" aria-label="设置" title="设置">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.08A1.7 1.7 0 0 0 9 19.36a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.08A1.7 1.7 0 0 0 4.64 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.64a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.08A1.7 1.7 0 0 0 15 4.64a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.36 9c.23.6.8 1.02 1.56 1.03H21a2 2 0 1 1 0 4h-.08a1.7 1.7 0 0 0-1.52 1Z"/></svg>
+            </button>
+          </div>
+        </div>
+        <button id="btnDevices" class="device-switcher" type="button" aria-label="切换电脑">
+          <span class="device-switcher-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+          </span>
+          <span class="device-switcher-text">
+            <span id="activeDeviceName" class="device-switcher-name">选择电脑</span>
+            <span id="activeDeviceHost" class="device-switcher-host"></span>
+          </span>
+          <span class="device-switcher-action">切换 / 添加</span>
+        </button>
+        <div class="search-wrap">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="searchInput" type="search" placeholder="搜索当前列表中的会话" autocomplete="off" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="scope-tabs" id="scopeTabs" role="tablist" aria-label="会话范围">
+          <button class="scope-tab active" data-scope="recent" role="tab" aria-selected="true">最近 10 个</button>
+          <button class="scope-tab" data-scope="all" role="tab" aria-selected="false">全部项目</button>
+        </div>
+      </header>
+      <main id="sessionList" class="session-list"></main>
+      <button id="btnNewSession" class="fab" aria-label="新会话" title="新会话">
+        <svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </section>
+
+    <section id="chatView" class="view">
+      <header class="app-header chat-header">
+        <button id="btnBack" class="icon-btn" aria-label="返回">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <div class="chat-heading">
+          <div id="chatTitle" class="chat-title">会话</div>
+          <div id="chatSub" class="chat-sub"></div>
+        </div>
+        <button id="btnChatRefresh" class="icon-btn" aria-label="刷新">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>
+        </button>
+      </header>
+      <div class="chat-mode-bar">
+        <span id="chatModeLabel" class="mode-label">仅显示最近 3 轮对话</span>
+        <button id="btnToggleTurns" class="mode-btn">查看全部对话</button>
+      </div>
+      <main id="messageList" class="message-list"></main>
+      <div id="typingBar" class="typing-bar hidden">
+        <span class="typing-dots"><i></i><i></i><i></i></span>
+        <span>OpenCode 正在处理…</span>
+      </div>
+      <footer class="composer-wrap">
+        <div class="composer">
+          <textarea id="promptInput" rows="1" placeholder="发送消息…" enterkeyhint="send"></textarea>
+          <button id="btnSend" class="send-btn" aria-label="发送">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          </button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <div id="authOverlay" class="overlay hidden">
+    <div class="sheet small-sheet">
+      <h2>连接配置</h2>
+      <p class="muted-text">请输入电脑 Agent 配对链接中的 Token。</p>
+      <input id="tokenInput" type="password" placeholder="Token" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="btnSaveToken" class="primary-btn">连接</button>
+      <p class="hint">请通过电脑生成的配对二维码或链接打开，系统会自动填入 Token。</p>
+    </div>
+  </div>
+
+  <div id="settingsOverlay" class="overlay hidden">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2>设置</h2>
+        <button id="btnCloseSettings" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">手机通知</div>
+          <div class="setting-desc" id="notifyStatus">检测中…</div>
+        </div>
+        <button id="btnTogglePush" class="secondary-btn">开启通知</button>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">测试通知</div>
+          <div class="setting-desc">在会话内发送测试推送，验证点击后能进入当前会话。</div>
+        </div>
+        <button id="btnTestPush" class="secondary-btn">发送测试</button>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">电脑设备</div>
+          <div class="setting-desc" id="deviceInfo">-</div>
+        </div>
+        <button id="btnManageDevices" class="secondary-btn">切换 / 添加</button>
+      </div>
+      <p class="hint">iPhone 需 iOS 16.4+：先分享 → 添加到主屏幕，再从主屏幕图标打开并允许通知。</p>
+      <p class="hint">ICODE v0.3.0 · 多电脑版</p>
+    </div>
+  </div>
+
+  <div id="deviceOverlay" class="overlay hidden">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2>我的电脑</h2>
+        <button id="btnCloseDevices" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div id="deviceList" class="device-list"></div>
+      <div class="add-device-box">
+        <div class="setting-title">添加电脑</div>
+        <div class="setting-desc">在另一台电脑运行 ICODE Agent，复制它显示的配对链接粘贴到这里。</div>
+        <textarea id="newDeviceLink" rows="2" placeholder="https://另一台电脑.tailxxxx.ts.net/pair/..." autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <button id="btnAddDevice" class="primary-btn">添加并连接</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="renameOverlay" class="overlay hidden">
+    <div class="sheet small-sheet">
+      <h2>修改电脑名称</h2>
+      <p class="muted-text">设置一个容易识别的名称，例如“办公室电脑”“笔记本”。</p>
+      <input id="renameInput" type="text" maxlength="40" placeholder="电脑名称" autocomplete="off">
+      <div class="confirm-actions">
+        <button id="btnRenameCancel" class="secondary-btn">取消</button>
+        <button id="btnRenameSave" class="primary-btn">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confirmOverlay" class="overlay hidden">
+    <div class="sheet small-sheet">
+      <h2 id="confirmTitle">删除任务？</h2>
+      <p id="confirmDesc" class="muted-text"></p>
+      <div class="confirm-actions">
+        <button id="btnConfirmCancel" class="secondary-btn">取消</button>
+        <button id="btnConfirmOk" class="danger-btn">删除</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/assets/app.60e7df76.js"></script>
+</body>
+</html>

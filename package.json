@@ -1,0 +1,19 @@
+{
+  "name": "my-kkcode",
+  "version": "0.3.0",
+  "private": true,
+  "description": "ICODE: self-hosted iPhone PWA + Windows agent for remotely managing OpenCode (multi-computer, Web Push, Tailscale Funnel)",
+  "main": "agent.js",
+  "scripts": {
+    "start": "node agent.js",
+    "setup": "node setup.js",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
