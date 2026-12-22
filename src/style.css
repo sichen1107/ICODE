@@ -1035,3 +1035,210 @@ button { cursor: pointer; color: inherit; }
   font-size: 11.5px; font-weight: 650; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; max-width: 100%;
 }
+
+/* ---------- Pet V2 (web-ai design): Doraemon & Bully ---------- */
+.pet-widget.is-v2 .pet-character {
+  animation: none;
+  filter: drop-shadow(0 7px 11px rgba(2, 6, 23, .20));
+  opacity: 1;
+}
+.pet-v2 .pet-ground { transform-box: view-box; transform-origin: 60px 110px; }
+.pet-v2 .pet-body,
+.pet-v2 .pet-react { transform-box: view-box; }
+.pet-v2 .pet-happy-eyes,
+.pet-v2 .pet-sleep-eyes,
+.pet-v2 .pet-mouth-happy,
+.pet-v2 .pet-mouth-sleep,
+.pet-v2 .copter-trail,
+.pet-v2 .bully-steam { opacity: 0; transition: opacity .15s ease; }
+.pet-v2 .pet-eye,
+.pet-v2 .pet-happy-eyes,
+.pet-v2 .pet-sleep-eyes,
+.pet-v2 .pet-mouth { transition: opacity .15s ease; }
+
+/* Doraemon */
+.pet-doraemon .pet-body { transform-origin: 60px 76px; }
+.pet-doraemon .dora-bell { transform-box: fill-box; transform-origin: 50% 0%; }
+.pet-doraemon .copter-blades,
+.pet-doraemon .copter-trail { transform-box: view-box; transform-origin: 60px 8px; }
+.pet-doraemon .dora-arm-l { transform-box: fill-box; transform-origin: 85% 35%; }
+.pet-doraemon .dora-arm-r { transform-box: fill-box; transform-origin: 15% 35%; }
+
+.pet-widget.is-idle .pet-doraemon .pet-body { animation: dora-idle 3.1s ease-in-out infinite; }
+@keyframes dora-idle {
+  0%, 100% { transform: translateY(0) rotate(-.6deg); }
+  50% { transform: translateY(-4px) rotate(.8deg); }
+}
+.pet-widget.is-idle .pet-doraemon .copter-blades { animation: dora-rotor-hover 2.6s ease-in-out infinite; }
+@keyframes dora-rotor-hover {
+  0%, 100% { transform: rotate(-8deg) scaleX(1); }
+  50% { transform: rotate(8deg) scaleX(.94); }
+}
+.pet-widget.is-idle .pet-doraemon .dora-bell { animation: dora-bell-sway 2.4s ease-in-out infinite; }
+@keyframes dora-bell-sway {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(5deg); }
+}
+
+.pet-widget.is-busy .pet-doraemon .pet-body { animation: dora-fly .9s ease-in-out infinite; }
+@keyframes dora-fly {
+  0%, 100% { transform: translateY(-10px) rotate(-4deg); }
+  50% { transform: translateY(-16px) rotate(4deg); }
+}
+.pet-widget.is-busy .pet-doraemon .pet-ground { animation: dora-ground-fly .9s ease-in-out infinite; }
+@keyframes dora-ground-fly {
+  0%, 100% { transform: scale(.72); opacity: .55; }
+  50% { transform: scale(.58); opacity: .35; }
+}
+.pet-widget.is-busy .pet-doraemon .copter-blades { animation: dora-rotor-spin .16s linear infinite; }
+@keyframes dora-rotor-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.pet-widget.is-busy .pet-doraemon .copter-trail { opacity: 1; animation: dora-trail .45s ease-in-out infinite; }
+@keyframes dora-trail {
+  0%, 100% { opacity: .55; transform: scale(.94); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+.pet-widget.is-busy .pet-doraemon .dora-bell { animation: dora-bell-swing .35s ease-in-out infinite; }
+@keyframes dora-bell-swing {
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(10deg); }
+}
+.pet-widget.is-busy .pet-doraemon .dora-arm-l { animation: dora-arm-l-fly .9s ease-in-out infinite; }
+@keyframes dora-arm-l-fly {
+  0%, 100% { transform: rotate(6deg); }
+  50% { transform: rotate(-6deg); }
+}
+.pet-widget.is-busy .pet-doraemon .dora-arm-r { animation: dora-arm-r-fly .9s ease-in-out infinite; }
+@keyframes dora-arm-r-fly {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(6deg); }
+}
+
+.pet-widget.is-happy .pet-doraemon .pet-body { animation: dora-happy-jump .72s ease-in-out infinite; }
+@keyframes dora-happy-jump {
+  0%, 100% { transform: translateY(0) scale(1); }
+  38% { transform: translateY(-10px) scale(1.03); }
+  65% { transform: translateY(0) scale(.985); }
+}
+.pet-widget.is-happy .pet-doraemon .pet-happy-eyes { opacity: 1; }
+.pet-widget.is-happy .pet-doraemon .pet-eye,
+.pet-widget.is-happy .pet-doraemon .pet-mouth-idle { opacity: 0; }
+.pet-widget.is-happy .pet-doraemon .pet-mouth-happy { opacity: 1; }
+.pet-widget.is-happy .pet-doraemon .copter-blades { animation: dora-rotor-hover 1.4s ease-in-out infinite; }
+
+.pet-widget.is-offline .pet-doraemon .pet-body { animation: dora-sleep-breathe 3.4s ease-in-out infinite; }
+@keyframes dora-sleep-breathe {
+  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
+  50% { transform: translateY(2px) rotate(1.5deg); }
+}
+.pet-widget.is-offline .pet-doraemon .pet-eye,
+.pet-widget.is-offline .pet-doraemon .pet-mouth-idle,
+.pet-widget.is-offline .pet-doraemon .pet-mouth-happy { opacity: 0; }
+.pet-widget.is-offline .pet-doraemon .pet-sleep-eyes,
+.pet-widget.is-offline .pet-doraemon .pet-mouth-sleep { opacity: 1; }
+.pet-widget.is-offline .pet-doraemon .copter-blades {
+  animation: none; transform: rotate(18deg) scaleX(.86); opacity: .55;
+}
+.pet-widget.is-offline .pet-doraemon .dora-bell { animation: none; transform: rotate(0deg); }
+
+/* Bully dog */
+.pet-bully .pet-body { transform-origin: 60px 96px; }
+.pet-bully .bully-tail { transform-box: fill-box; transform-origin: 12% 62%; }
+.pet-bully .bully-ear { transform-box: fill-box; transform-origin: 50% 100%; }
+.pet-bully .bully-chain { transform-box: view-box; transform-origin: 60px 64px; }
+.pet-bully .bully-chest { transform-box: fill-box; transform-origin: 50% 85%; }
+.pet-bully .bully-steam { transform-box: view-box; transform-origin: 60px 57px; }
+
+.pet-widget.is-idle .pet-bully .pet-body { animation: bully-breathe 2.8s ease-in-out infinite; }
+@keyframes bully-breathe {
+  0%, 100% { transform: scaleY(1) translateY(0); }
+  50% { transform: scaleY(1.018) translateY(-1px); }
+}
+.pet-widget.is-idle .pet-bully .bully-tail { animation: bully-tail-slow 1.7s ease-in-out infinite; }
+@keyframes bully-tail-slow {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(8deg); }
+}
+.pet-widget.is-idle .pet-bully .bully-chain { animation: bully-chain-idle 2.8s ease-in-out infinite; }
+@keyframes bully-chain-idle {
+  0%, 100% { transform: rotate(-1deg); }
+  50% { transform: rotate(1deg); }
+}
+
+.pet-widget.is-busy .pet-bully .pet-body { animation: bully-pump .52s ease-in-out infinite; }
+@keyframes bully-pump {
+  0%, 100% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(2px) scale(1.025, .985); }
+  70% { transform: translateY(-1px) scale(.99, 1.02); }
+}
+.pet-widget.is-busy .pet-bully .bully-chest { animation: bully-chest-puff .52s ease-in-out infinite; }
+@keyframes bully-chest-puff {
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.06, 1.04); }
+}
+.pet-widget.is-busy .pet-bully .bully-tail { animation: bully-tail-fast .28s ease-in-out infinite; }
+@keyframes bully-tail-fast {
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(14deg); }
+}
+.pet-widget.is-busy .pet-bully .bully-chain { animation: bully-chain-shake .42s ease-in-out infinite; }
+@keyframes bully-chain-shake {
+  0%, 100% { transform: rotate(-2deg) translateY(0); }
+  50% { transform: rotate(2deg) translateY(1px); }
+}
+.pet-widget.is-busy .pet-bully .bully-steam { opacity: 1; animation: bully-steam-puff .72s ease-out infinite; }
+@keyframes bully-steam-puff {
+  0% { opacity: 0; transform: translateY(2px) scale(.88); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-6px) scale(1.12); }
+}
+.pet-widget.is-busy .pet-bully .bully-ear { animation: bully-ear-tense .52s ease-in-out infinite; }
+@keyframes bully-ear-tense {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-2deg); }
+}
+
+.pet-widget.is-happy .pet-bully .pet-body { animation: bully-happy-hop .68s ease-in-out infinite; }
+@keyframes bully-happy-hop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  40% { transform: translateY(-10px) scale(1.025); }
+  70% { transform: translateY(0) scale(.99); }
+}
+.pet-widget.is-happy .pet-bully .pet-eye {
+  animation: none; transform-box: fill-box; transform-origin: center; transform: scaleY(.55);
+}
+.pet-widget.is-happy .pet-bully .bully-tail { animation: bully-tail-fast .34s ease-in-out infinite; }
+.pet-widget.is-happy .pet-bully .bully-chain { animation: bully-chain-idle 1.2s ease-in-out infinite; }
+
+.pet-widget.is-offline .pet-bully .pet-body { animation: bully-sleep-breathe 3.6s ease-in-out infinite; }
+@keyframes bully-sleep-breathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(2px) scaleY(.985); }
+}
+.pet-widget.is-offline .pet-bully .pet-eye {
+  animation: none; transform-box: fill-box; transform-origin: center; transform: scaleY(.12);
+}
+.pet-widget.is-offline .pet-bully .bully-tail { animation: none; transform: rotate(-2deg); }
+.pet-widget.is-offline .pet-bully .bully-chain { animation: none; transform: none; }
+.pet-widget.is-offline .pet-bully .bully-ear { animation: none; }
+
+/* Poked overrides for V2 */
+.pet-widget.is-poked .pet-doraemon .pet-body { animation: dora-poke .55s ease; }
+@keyframes dora-poke {
+  0% { transform: scale(1) translateY(0); }
+  35% { transform: scale(1.08, .94) translateY(3px); }
+  65% { transform: scale(.96, 1.06) translateY(-8px); }
+  100% { transform: scale(1) translateY(0); }
+}
+.pet-widget.is-poked .pet-bully .pet-body { animation: bully-poke .55s ease; }
+@keyframes bully-poke {
+  0% { transform: scale(1) translateY(0); }
+  35% { transform: scale(1.07, .95) translateY(3px); }
+  65% { transform: scale(.97, 1.04) translateY(-7px); }
+  100% { transform: scale(1) translateY(0); }
+}
+.pet-widget.is-poked .pet-bully .bully-ear { animation: bully-ear-flop .55s ease; }
+@keyframes bully-ear-flop {
+  0%, 100% { transform: rotate(0); }
+  35% { transform: rotate(5deg); }
+  70% { transform: rotate(-3deg); }
+}
