@@ -1831,6 +1831,49 @@ async function resyncPush() {
 // ---------------- Desktop pet ----------------
 
 const PET_CHARACTERS = {
+  wolfdog: {
+    id: 'wolfdog', name: '狼帽狗狗', desc: '戴狼头套偷看的狗狗',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="68" cy="114" rx="34" ry="5" fill="rgba(2,6,23,.16)"/>
+      <path d="M46 119 q-3 -35 26 -39 q35 -3 39 36 q0 3 -4 3 Z" fill="#b98256"/>
+      <ellipse cx="83" cy="106" rx="20" ry="12" fill="#f1e3d0"/>
+      <path d="M46 32 L50 5 L68 20 Z" fill="#7b8794"/>
+      <path d="M49 24 L51 12 L60 19 Z" fill="#e5e7eb"/>
+      <path d="M86 20 L103 4 L107 34 Z" fill="#7b8794"/>
+      <path d="M94 15 L102 10 L103 24 Z" fill="#e5e7eb"/>
+      <path d="M34 54 q-2 -24 18 -34 q8 -5 24 -5 q25 0 35 18 q10 16 3 37 q-9 25 -34 29 q-28 4 -39 -14 q-8 -14 -7 -31 Z" fill="#7f8b98"/>
+      <ellipse cx="42" cy="45" rx="10" ry="9" fill="#8d99a6"/>
+      <ellipse cx="59" cy="29" rx="12" ry="9" fill="#8d99a6"/>
+      <ellipse cx="83" cy="27" rx="13" ry="9" fill="#8d99a6"/>
+      <ellipse cx="104" cy="37" rx="10" ry="10" fill="#8d99a6"/>
+      <ellipse cx="111" cy="56" rx="9" ry="11" fill="#7f8b98"/>
+      <ellipse cx="103" cy="79" rx="10" ry="10" fill="#7f8b98"/>
+      <ellipse cx="82" cy="92" rx="14" ry="9" fill="#7f8b98"/>
+      <ellipse cx="67" cy="29" rx="26" ry="16" fill="#95a2af"/>
+      <ellipse cx="66" cy="24" rx="11" ry="8" fill="#0f172a"/>
+      <ellipse cx="63" cy="21.5" rx="3" ry="2" fill="#64748b"/>
+      <path d="M52 38 l5 9 l5 -8 Z" fill="#fff7ed"/>
+      <path d="M75 40 l5 9 l5 -8 Z" fill="#fff7ed"/>
+      <ellipse cx="76" cy="66" rx="28" ry="24" fill="#1f2937"/>
+      <ellipse cx="78" cy="67" rx="26" ry="22" fill="#2f3742"/>
+      <ellipse cx="80" cy="68" rx="23" ry="21" fill="#c28d60"/>
+      <ellipse cx="80" cy="60" rx="15" ry="8" fill="#b37c50" opacity=".45"/>
+      <path d="M69 58 q5 -3 10 0 M86 58 q5 -3 10 0" stroke="#7c5334" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      <g class="pet-eye"><ellipse cx="73" cy="66" rx="4.4" ry="3.3" fill="#fbbf24"/><ellipse cx="73.5" cy="66" rx="2" ry="2.6" fill="#1f2937"/><circle cx="72.5" cy="64.9" r=".9" fill="#fff"/></g>
+      <g class="pet-eye"><ellipse cx="94" cy="65" rx="4.4" ry="3.3" fill="#fbbf24"/><ellipse cx="94.5" cy="65" rx="2" ry="2.6" fill="#1f2937"/><circle cx="93.5" cy="63.9" r=".9" fill="#fff"/></g>
+      <ellipse cx="80" cy="82" rx="18" ry="12" fill="#e8c3a4"/>
+      <ellipse cx="80" cy="78" rx="10" ry="7" fill="#d9a2a0"/>
+      <ellipse cx="80" cy="75.5" rx="6.5" ry="4.2" fill="#b97c7c"/>
+      <circle cx="77.5" cy="75" r="1.4" fill="#6b3f45"/><circle cx="82.5" cy="75" r="1.4" fill="#6b3f45"/>
+      <path class="pet-mouth" d="M80 79 v4 M80 83 q-5 2 -9 -1 M80 83 q5 2 9 -1" stroke="#7c4a43" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <path d="M75 86 q5 4 10 0" stroke="#c27d73" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <ellipse cx="28" cy="82" rx="7" ry="9" fill="#c28d60"/>
+      <path d="M24 80 q4 -2 7 1 M24 85 q4 -2 7 1" stroke="#8f5f38" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+      <rect x="2" y="0" width="24" height="120" rx="4" fill="#111827"/>
+      <rect x="7" y="0" width="5" height="120" fill="#374151" opacity=".65"/>
+      <rect x="20" y="0" width="3" height="120" fill="#000" opacity=".4"/>
+    </svg>`
+  },
   robot: {
     id: 'robot', name: '小 I 机器人', desc: 'IC 星环小机器人',
     svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
@@ -2007,7 +2050,13 @@ function renderPetBubble() {
   const b = $('petBubble');
   if (!b) return;
   const info = petStatusInfo();
-  b.innerHTML = `<div class="pet-bubble-title">${info.emoji} ${esc(info.title)}</div><div class="pet-bubble-text">${esc(info.text)}</div>`;
+  b.innerHTML = `<div class="pet-bubble-title">${info.emoji} ${esc(info.title)}</div>
+    <div class="pet-bubble-text">${esc(info.text)}</div>
+    <div class="pet-bubble-actions">
+      <button type="button" class="pet-action" data-pet-action="usage">Go 额度</button>
+      <button type="button" class="pet-action" data-pet-action="refresh">刷新</button>
+      <button type="button" class="pet-action" data-pet-action="settings">换宠物</button>
+    </div>`;
 }
 
 function togglePetBubble(force) {
@@ -2018,7 +2067,7 @@ function togglePetBubble(force) {
   if (!show) { b.classList.add('hidden'); return; }
   renderPetBubble();
   b.classList.remove('hidden');
-  petBubbleTimer = setTimeout(() => b.classList.add('hidden'), 5500);
+  petBubbleTimer = setTimeout(() => b.classList.add('hidden'), 7500);
 }
 
 function updatePetState() {
@@ -2027,8 +2076,27 @@ function updatePetState() {
   const info = petStatusInfo();
   widget.classList.remove('is-idle', 'is-busy', 'is-happy', 'is-offline');
   widget.classList.add('is-' + info.state);
+  const unread = sessions.filter((s) => s && s.unread && s.unread.at).length;
+  const badge = $('petBadge');
+  if (badge) {
+    badge.textContent = unread > 9 ? '9+' : String(unread);
+    badge.classList.toggle('hidden', !unread);
+  }
   const b = $('petBubble');
   if (b && !b.classList.contains('hidden')) renderPetBubble();
+}
+
+async function refreshFromPet() {
+  const inChat = !!(currentSessionId && $('chatView').classList.contains('active'));
+  if (inChat) {
+    await refreshSession(true);
+    toast('已刷新当前会话', 2200);
+  } else {
+    const ok = await checkConnection();
+    if (ok) await loadSessions(true);
+    toast(ok ? '已刷新电脑和会话列表' : '连接失败，请检查电脑', 2600);
+  }
+  updatePetState();
 }
 
 function renderPetWidget() {
@@ -2075,6 +2143,7 @@ function bindPetDrag() {
   const el = $('petWidget');
   if (!el) return;
   el.addEventListener('pointerdown', (e) => {
+    if (e.target.closest && e.target.closest('.pet-bubble')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const p = clampPetPos((petPos || defaultPetPos()).x, (petPos || defaultPetPos()).y);
     petDragState = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false };
@@ -2103,6 +2172,10 @@ function bindPetDrag() {
     try { el.releasePointerCapture(e.pointerId); } catch {}
     if (moved) savePetPos();
     else {
+      el.classList.remove('is-poked');
+      void el.offsetWidth;
+      el.classList.add('is-poked');
+      setTimeout(() => el.classList.remove('is-poked'), 650);
       updatePetState();
       togglePetBubble();
     }
@@ -2246,6 +2319,21 @@ $('petGrid').addEventListener('click', (e) => {
   const card = e.target.closest('[data-pet-id]');
   if (!card) return;
   setPetCharacter(card.dataset.petId, { toast: true });
+});
+$('petBubble').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-pet-action]');
+  if (!btn) return;
+  e.stopPropagation();
+  const action = btn.dataset.petAction;
+  togglePetBubble(false);
+  if (action === 'usage') openGoUsage();
+  else if (action === 'settings') {
+    openSettings();
+    setTimeout(() => {
+      const el = $('petGrid');
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 160);
+  } else if (action === 'refresh') refreshFromPet().catch(() => {});
 });
 $('themeGrid').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-theme-id]');
