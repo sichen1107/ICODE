@@ -20,7 +20,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" type="image/png" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="/assets/app.1a618608.css">
+  <link rel="stylesheet" href="/assets/app.6924ddb1.css">
   <title>ICODE</title>
 </head>
 <body>
@@ -149,6 +149,16 @@
         <div class="setting-desc">选择喜欢的软件配色，立即生效并记住。</div>
         <div id="themeGrid" class="theme-grid"></div>
       </div>
+      <div class="pet-section">
+        <div class="pet-head">
+          <div>
+            <div class="setting-title">桌面宠物</div>
+            <div class="setting-desc">选一只喜欢的宠物陪你查看任务；可拖动位置，也可隐藏。</div>
+          </div>
+          <button id="btnTogglePet" class="secondary-btn" type="button">隐藏</button>
+        </div>
+        <div id="petGrid" class="pet-grid"></div>
+      </div>
       <div class="setting-row">
         <div>
           <div class="setting-title">OpenCode Go 额度</div>
@@ -187,7 +197,7 @@
       <p class="hint">点击会话页顶部模型条可切换当前会话模型；新建会话时可选择电脑目录和模型。</p>
       <p class="hint">图片/文件：点输入框右侧回形针添加，支持相册、拍照和文件，单文件约 15MB。</p>
       <p class="hint">iPhone 需 iOS 16.4+：先分享 → 添加到主屏幕，再从主屏幕图标打开并允许通知。</p>
-      <p class="hint">ICODE v0.5.3 · 多电脑版</p>
+      <p class="hint">ICODE v0.6.0 · 多电脑版</p>
     </div>
   </div>
 
@@ -325,7 +335,12 @@
     </div>
   </div>
 
+  <div id="petWidget" class="pet-widget hidden" role="button" aria-label="ICODE 桌面宠物">
+    <div id="petBubble" class="pet-bubble hidden"></div>
+    <div id="petCharacter" class="pet-character"></div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.1c5877ed.js"></script>
+  <script src="/assets/app.564d7cc4.js"></script>
 </body>
 </html>

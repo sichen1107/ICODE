@@ -49,6 +49,15 @@ let dirState = null;
 let dirSeq = 0;
 let creatingSession = false;
 let goUsageLoading = false;
+let petEnabled = true;
+let petCharacter = 'robot';
+let petPos = null;
+let petDragState = null;
+let petBubbleTimer = null;
+let petDragBound = false;
+const PET_KEY_ENABLED = 'mykkcode.pet.enabled';
+const PET_KEY_CHAR = 'mykkcode.pet.character';
+const PET_KEY_POS = 'mykkcode.pet.pos';
 
 const THEME_KEY = 'mykkcode.theme';
 const THEMES = [
@@ -217,6 +226,7 @@ function setConnection(ok, text) {
   const dot = $('connDot');
   dot.className = 'conn-dot ' + (ok ? 'ok' : 'err');
   $('connLabel').textContent = text;
+  updatePetState();
 }
 
 // ---------------- Device management ----------------
@@ -229,6 +239,7 @@ function updateDeviceUI() {
     : '';
   $('deviceInfo').textContent = d ? `${d.name || '电脑'} · ${deviceHost(d)}` : '未添加电脑';
   document.title = d ? `ICODE · ${d.name || '电脑'}` : 'ICODE';
+  updatePetState();
 }
 
 function chatSubText(dir) {
@@ -617,6 +628,7 @@ function unreadLabel(type) {
 
 function renderSessions() {
   const box = $('sessionList');
+  updatePetState();
   const q = sessionQuery.trim().toLowerCase();
   const rows = sessions.filter((s) => {
     if (!q) return true;
@@ -1250,6 +1262,7 @@ function setTaskBusy(busy) {
     cancellingTask = false;
     setCancelButtonState(false);
   }
+  updatePetState();
 }
 
 async function cancelCurrentTask() {
@@ -1815,6 +1828,289 @@ async function resyncPush() {
   }
 }
 
+// ---------------- Desktop pet ----------------
+
+const PET_CHARACTERS = {
+  robot: {
+    id: 'robot', name: '小 I 机器人', desc: 'IC 星环小机器人',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="111" rx="27" ry="5.5" fill="rgba(2,6,23,.16)"/>
+      <rect x="38" y="91" width="17" height="17" rx="8.5" fill="#0f172a"/>
+      <rect x="65" y="91" width="17" height="17" rx="8.5" fill="#0f172a"/>
+      <rect x="30" y="66" width="60" height="38" rx="18" fill="#bae6fd"/>
+      <rect x="42" y="77" width="36" height="15" rx="7.5" fill="#0ea5e9" opacity=".55"/>
+      <rect x="12" y="35" width="13" height="24" rx="6.5" fill="#0ea5e9"/>
+      <rect x="95" y="35" width="13" height="24" rx="6.5" fill="#0ea5e9"/>
+      <rect x="23" y="18" width="74" height="56" rx="25" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2.5"/>
+      <rect x="33" y="30" width="54" height="31" rx="15.5" fill="#0f172a"/>
+      <g class="pet-eye"><circle cx="48" cy="45.5" r="5.5" fill="#38bdf8"/><circle cx="46.5" cy="43.8" r="1.8" fill="#e0f2fe"/></g>
+      <g class="pet-eye"><circle cx="72" cy="45.5" r="5.5" fill="#38bdf8"/><circle cx="70.5" cy="43.8" r="1.8" fill="#e0f2fe"/></g>
+      <path class="pet-mouth" d="M53 54 q7 5 14 0" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M60 18V9" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="60" cy="8" r="5.5" fill="#fbbf24"/>
+    </svg>`
+  },
+  cat: {
+    id: 'cat', name: '奶油猫', desc: '软乎乎的奶油猫',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="111" rx="27" ry="5.5" fill="rgba(2,6,23,.16)"/>
+      <path d="M86 86 q18 -2 14 -18" fill="none" stroke="#f2c38c" stroke-width="9" stroke-linecap="round"/>
+      <rect x="31" y="64" width="58" height="42" rx="21" fill="#f6d4a6"/>
+      <ellipse cx="60" cy="83" rx="17" ry="18" fill="#fff4e3"/>
+      <ellipse cx="42" cy="103" rx="9" ry="5" fill="#f6d4a6"/>
+      <ellipse cx="78" cy="103" rx="9" ry="5" fill="#f6d4a6"/>
+      <path d="M28 35 L31 12 L48 27 Z" fill="#f2c38c"/><path d="M31.5 29 L33 18.5 L42 26.5 Z" fill="#f9a8b8"/>
+      <path d="M92 35 L89 12 L72 27 Z" fill="#f2c38c"/><path d="M88.5 29 L87 18.5 L78 26.5 Z" fill="#f9a8b8"/>
+      <ellipse cx="60" cy="46" rx="34" ry="30" fill="#f6d4a6"/>
+      <path d="M52 25 l4 7 M60 22 v8 M68 25 l-4 7" stroke="#df9a56" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+      <g class="pet-eye"><ellipse cx="47" cy="46" rx="4.8" ry="6" fill="#3b2412"/><circle cx="45.5" cy="43.8" r="1.6" fill="#fff"/></g>
+      <g class="pet-eye"><ellipse cx="73" cy="46" rx="4.8" ry="6" fill="#3b2412"/><circle cx="71.5" cy="43.8" r="1.6" fill="#fff"/></g>
+      <path d="M57 53 L63 53 L60 57 Z" fill="#f472b6"/>
+      <path class="pet-mouth" d="M60 57 q-4 5 -8 2 M60 57 q4 5 8 2" fill="none" stroke="#7c4a2d" stroke-width="2" stroke-linecap="round"/>
+      <path d="M25 49 l10 2 M24 57 l11 -1 M95 49 l-10 2 M96 57 l-11 -1" stroke="#b8865c" stroke-width="1.8" stroke-linecap="round"/>
+      <ellipse cx="38" cy="56" rx="5" ry="3" fill="#fb7185" opacity=".33"/><ellipse cx="82" cy="56" rx="5" ry="3" fill="#fb7185" opacity=".33"/>
+      <path d="M32 65 q28 10 56 0" stroke="#0ea5e9" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <circle cx="60" cy="69" r="3.2" fill="#fbbf24"/>
+    </svg>`
+  },
+  dog: {
+    id: 'dog', name: '柴犬', desc: '元气满满的小柴',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="111" rx="27" ry="5.5" fill="rgba(2,6,23,.16)"/>
+      <rect x="30" y="65" width="60" height="41" rx="20" fill="#f59e0b"/>
+      <ellipse cx="60" cy="84" rx="19" ry="18" fill="#fff7ed"/>
+      <ellipse cx="41" cy="103" rx="9" ry="5" fill="#fbbf24"/>
+      <ellipse cx="79" cy="103" rx="9" ry="5" fill="#fbbf24"/>
+      <path d="M28 38 L31 10 L50 27 Z" fill="#d97706"/><path d="M92 38 L89 10 L70 27 Z" fill="#d97706"/>
+      <path d="M32 30 L34 18 L44 27 Z" fill="#fcd34d"/><path d="M88 30 L86 18 L76 27 Z" fill="#fcd34d"/>
+      <ellipse cx="60" cy="46" rx="34" ry="29" fill="#fbbf24"/>
+      <ellipse cx="60" cy="56" rx="21" ry="15" fill="#fff7ed"/>
+      <ellipse cx="47" cy="49" rx="4.5" ry="3" fill="#fff7ed"/><ellipse cx="73" cy="49" rx="4.5" ry="3" fill="#fff7ed"/>
+      <g class="pet-eye"><circle cx="47" cy="43" r="4.6" fill="#3b2412"/><circle cx="45.6" cy="41.6" r="1.5" fill="#fff"/></g>
+      <g class="pet-eye"><circle cx="73" cy="43" r="4.6" fill="#3b2412"/><circle cx="71.6" cy="41.6" r="1.5" fill="#fff"/></g>
+      <ellipse cx="60" cy="51" rx="5.5" ry="4" fill="#3b2412"/>
+      <path class="pet-mouth" d="M60 55 v4 M60 59 q-6 5 -11 1 M60 59 q6 5 11 1" fill="none" stroke="#5b3a1f" stroke-width="2" stroke-linecap="round"/>
+      <path d="M57 64 q3 6 6 0 v-5 h-6 z" fill="#fb7185"/>
+      <ellipse cx="35" cy="55" rx="5" ry="3" fill="#fb7185" opacity=".3"/><ellipse cx="85" cy="55" rx="5" ry="3" fill="#fb7185" opacity=".3"/>
+    </svg>`
+  },
+  dino: {
+    id: 'dino', name: '小恐龙', desc: '奶凶奶凶的小恐龙',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="111" rx="27" ry="5.5" fill="rgba(2,6,23,.16)"/>
+      <path d="M88 86 q19 0 19 -17 q0 -8 -8 -8" fill="none" stroke="#34d399" stroke-width="11" stroke-linecap="round"/>
+      <path d="M28 58 l7 -15 l7 15 Z M43 44 l8 -16 l8 16 Z M60 42 l8 -17 l8 17 Z M78 48 l7 -15 l7 15 Z" fill="#059669"/>
+      <ellipse cx="60" cy="78" rx="31" ry="31" fill="#34d399"/>
+      <ellipse cx="60" cy="84" rx="19" ry="21" fill="#d1fae5"/>
+      <ellipse cx="60" cy="45" rx="32" ry="28" fill="#6ee7b7"/>
+      <g class="pet-eye"><circle cx="47" cy="44" r="5" fill="#064e3b"/><circle cx="45.5" cy="42.5" r="1.7" fill="#ecfdf5"/></g>
+      <g class="pet-eye"><circle cx="73" cy="44" r="5" fill="#064e3b"/><circle cx="71.5" cy="42.5" r="1.7" fill="#ecfdf5"/></g>
+      <circle cx="56" cy="53" r="1.6" fill="#047857"/><circle cx="64" cy="53" r="1.6" fill="#047857"/>
+      <path class="pet-mouth" d="M53 58 q7 6 14 0" fill="none" stroke="#047857" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="36" cy="53" r="4" fill="#fb7185" opacity=".3"/><circle cx="84" cy="53" r="4" fill="#fb7185" opacity=".3"/>
+      <ellipse cx="43" cy="104" rx="9" ry="5" fill="#10b981"/><ellipse cx="77" cy="104" rx="9" ry="5" fill="#10b981"/>
+    </svg>`
+  },
+  star: {
+    id: 'star', name: '星灵', desc: '会发光的小星灵',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="111" rx="23" ry="5" fill="rgba(2,6,23,.14)"/>
+      <path d="M60 12 L72 39 L101 42 L79 62 L86 91 L60 77 L34 91 L41 62 L19 42 L48 39 Z" fill="#8b5cf6" stroke="#8b5cf6" stroke-width="10" stroke-linejoin="round"/>
+      <path d="M60 20 L69 42 L93 44 L75 60 L80 82 L60 72 L40 82 L45 60 L27 44 L51 42 Z" fill="#a78bfa"/>
+      <g class="pet-eye"><ellipse cx="50" cy="53" rx="4.5" ry="6" fill="#1e1b4b"/><circle cx="48.7" cy="51.2" r="1.6" fill="#fff"/></g>
+      <g class="pet-eye"><ellipse cx="70" cy="53" rx="4.5" ry="6" fill="#1e1b4b"/><circle cx="68.7" cy="51.2" r="1.6" fill="#fff"/></g>
+      <path class="pet-mouth" d="M55 62 q5 5 10 0" fill="none" stroke="#1e1b4b" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="40" cy="59" r="3.5" fill="#f0abfc" opacity=".65"/><circle cx="80" cy="59" r="3.5" fill="#f0abfc" opacity=".65"/>
+      <path d="M97 18 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2 z" fill="#fde68a"/>
+      <circle cx="18" cy="72" r="2.5" fill="#fef3c7"/><circle cx="103" cy="70" r="2" fill="#fef3c7"/>
+    </svg>`
+  },
+  penguin: {
+    id: 'penguin', name: '小企鹅', desc: '圆滚滚的小企鹅',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="111" rx="27" ry="5.5" fill="rgba(2,6,23,.16)"/>
+      <ellipse cx="46" cy="104" rx="10" ry="5" fill="#f59e0b"/>
+      <ellipse cx="74" cy="104" rx="10" ry="5" fill="#f59e0b"/>
+      <ellipse cx="60" cy="72" rx="31" ry="37" fill="#1e293b"/>
+      <ellipse cx="60" cy="79" rx="20" ry="27" fill="#f8fafc"/>
+      <path d="M30 65 q-15 8 -6 24 q6 4 12 -6" fill="#1e293b"/>
+      <path d="M90 65 q15 8 6 24 q-6 4 -12 -6" fill="#1e293b"/>
+      <ellipse cx="60" cy="44" rx="27" ry="24" fill="#1e293b"/>
+      <ellipse cx="60" cy="53" rx="20" ry="17" fill="#f8fafc"/>
+      <path d="M60 21 q-6 -9 2 -11 q3 3 0 8 q5 -6 8 0 q1 4 -7 8" fill="#1e293b"/>
+      <g class="pet-eye"><circle cx="50" cy="50" r="4.3" fill="#0f172a"/><circle cx="48.8" cy="48.6" r="1.5" fill="#fff"/></g>
+      <g class="pet-eye"><circle cx="70" cy="50" r="4.3" fill="#0f172a"/><circle cx="68.8" cy="48.6" r="1.5" fill="#fff"/></g>
+      <path d="M54 55 L66 55 L60 63 Z" fill="#f59e0b"/>
+      <path class="pet-mouth" d="M60 63 q0 3 0 3" stroke="#b45309" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <circle cx="42" cy="58" r="3.5" fill="#fb7185" opacity=".35"/><circle cx="78" cy="58" r="3.5" fill="#fb7185" opacity=".35"/>
+    </svg>`
+  }
+};
+
+function loadPetPrefs() {
+  try { petEnabled = localStorage.getItem(PET_KEY_ENABLED) !== '0'; } catch { petEnabled = true; }
+  try {
+    const c = localStorage.getItem(PET_KEY_CHAR);
+    if (c && PET_CHARACTERS[c]) petCharacter = c;
+  } catch {}
+  try {
+    const p = JSON.parse(localStorage.getItem(PET_KEY_POS) || 'null');
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) petPos = { x: p.x, y: p.y };
+  } catch {}
+}
+
+function defaultPetPos() {
+  return { x: 12, y: Math.max(96, window.innerHeight - 275) };
+}
+
+function clampPetPos(x, y) {
+  const vw = window.innerWidth || 390;
+  const vh = window.innerHeight || 844;
+  const w = 80;
+  const h = 98;
+  return {
+    x: Math.round(Math.max(6, Math.min(Math.max(6, vw - w - 6), x))),
+    y: Math.round(Math.max(46, Math.min(Math.max(46, vh - h - 8), y)))
+  };
+}
+
+function savePetPos() {
+  try {
+    if (petPos) localStorage.setItem(PET_KEY_POS, JSON.stringify(petPos));
+  } catch {}
+}
+
+function applyPetPosition() {
+  const el = $('petWidget');
+  if (!el) return;
+  if (!petPos) petPos = defaultPetPos();
+  petPos = clampPetPos(petPos.x, petPos.y);
+  el.style.left = petPos.x + 'px';
+  el.style.top = petPos.y + 'px';
+  el.classList.toggle('bubble-below', petPos.y < 155);
+  el.classList.toggle('bubble-right', petPos.x + 235 > (window.innerWidth || 390));
+}
+
+function petStatusInfo() {
+  const dev = activeDevice();
+  const name = dev ? (dev.name || deviceHost(dev) || '电脑') : '电脑';
+  const dot = $('connDot');
+  const offline = !!(dot && dot.classList.contains('err'));
+  if (offline) return { state: 'offline', emoji: '💤', title: '打盹中', text: name + ' 暂时连不上，我先睡一会儿…' };
+  if (sending || currentSessionBusy) return { state: 'busy', emoji: '⚡', title: '处理中', text: name + ' 正在处理任务，我在旁边加油！' };
+  const unread = sessions.filter((s) => s && s.unread && s.unread.at).length;
+  if (unread > 0) return { state: 'happy', emoji: '✨', title: '有新结果', text: name + ' 有 ' + unread + ' 个新结果待查看，点开看看吧～' };
+  return { state: 'idle', emoji: '🌟', title: '在线待命', text: name + ' 在线，随时可以开始新任务。' };
+}
+
+function renderPetBubble() {
+  const b = $('petBubble');
+  if (!b) return;
+  const info = petStatusInfo();
+  b.innerHTML = `<div class="pet-bubble-title">${info.emoji} ${esc(info.title)}</div><div class="pet-bubble-text">${esc(info.text)}</div>`;
+}
+
+function togglePetBubble(force) {
+  const b = $('petBubble');
+  if (!b) return;
+  const show = force !== undefined ? force : b.classList.contains('hidden');
+  clearTimeout(petBubbleTimer);
+  if (!show) { b.classList.add('hidden'); return; }
+  renderPetBubble();
+  b.classList.remove('hidden');
+  petBubbleTimer = setTimeout(() => b.classList.add('hidden'), 5500);
+}
+
+function updatePetState() {
+  const widget = $('petWidget');
+  if (!widget) return;
+  const info = petStatusInfo();
+  widget.classList.remove('is-idle', 'is-busy', 'is-happy', 'is-offline');
+  widget.classList.add('is-' + info.state);
+  const b = $('petBubble');
+  if (b && !b.classList.contains('hidden')) renderPetBubble();
+}
+
+function renderPetWidget() {
+  const widget = $('petWidget');
+  if (!widget) return;
+  widget.classList.toggle('hidden', !petEnabled);
+  if (!petEnabled) { togglePetBubble(false); return; }
+  const pet = PET_CHARACTERS[petCharacter] || PET_CHARACTERS.robot;
+  $('petCharacter').innerHTML = pet.svg;
+  widget.setAttribute('aria-label', 'ICODE 桌面宠物：' + pet.name);
+  applyPetPosition();
+  updatePetState();
+}
+
+function renderPetGrid() {
+  const grid = $('petGrid');
+  const toggle = $('btnTogglePet');
+  if (toggle) toggle.textContent = petEnabled ? '隐藏' : '显示';
+  if (!grid) return;
+  grid.innerHTML = Object.values(PET_CHARACTERS).map((p) => `<button class="pet-card${p.id === petCharacter ? ' is-active' : ''}" type="button" data-pet-id="${p.id}" title="${esc(p.name)}" aria-pressed="${p.id === petCharacter ? 'true' : 'false'}"><span class="pet-card-art">${p.svg}</span><span class="pet-card-name">${esc(p.name)}</span></button>`).join('');
+}
+
+function setPetEnabled(enabled, opts = {}) {
+  petEnabled = !!enabled;
+  try { localStorage.setItem(PET_KEY_ENABLED, petEnabled ? '1' : '0'); } catch {}
+  renderPetWidget();
+  renderPetGrid();
+  if (opts.toast) toast(petEnabled ? '桌面宠物已显示' : '桌面宠物已隐藏', 2000);
+}
+
+function setPetCharacter(id, opts = {}) {
+  if (!PET_CHARACTERS[id]) return;
+  petCharacter = id;
+  try { localStorage.setItem(PET_KEY_CHAR, petCharacter); } catch {}
+  renderPetWidget();
+  renderPetGrid();
+  if (opts.toast) toast('已切换宠物：' + PET_CHARACTERS[id].name, 2000);
+  if (petEnabled) togglePetBubble(true);
+}
+
+function bindPetDrag() {
+  if (petDragBound) return;
+  petDragBound = true;
+  const el = $('petWidget');
+  if (!el) return;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const p = clampPetPos((petPos || defaultPetPos()).x, (petPos || defaultPetPos()).y);
+    petDragState = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false };
+    try { el.setPointerCapture(e.pointerId); } catch {}
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!petDragState || e.pointerId !== petDragState.id) return;
+    const dx = e.clientX - petDragState.sx;
+    const dy = e.clientY - petDragState.sy;
+    if (!petDragState.moved && Math.hypot(dx, dy) > 5) {
+      petDragState.moved = true;
+      togglePetBubble(false);
+    }
+    if (!petDragState.moved) return;
+    e.preventDefault();
+    petPos = clampPetPos(petDragState.ox + dx, petDragState.oy + dy);
+    el.style.left = petPos.x + 'px';
+    el.style.top = petPos.y + 'px';
+    el.classList.toggle('bubble-below', petPos.y < 155);
+    el.classList.toggle('bubble-right', petPos.x + 235 > (window.innerWidth || 390));
+  });
+  const end = (e) => {
+    if (!petDragState || e.pointerId !== petDragState.id) return;
+    const moved = petDragState.moved;
+    petDragState = null;
+    try { el.releasePointerCapture(e.pointerId); } catch {}
+    if (moved) savePetPos();
+    else {
+      updatePetState();
+      togglePetBubble();
+    }
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+
 // ---------------- OpenCode Go usage ----------------
 
 const GO_USAGE_WINDOWS = [
@@ -1915,6 +2211,7 @@ function closeGoUsage() {
 
 function openSettings() {
   renderThemeGrid();
+  renderPetGrid();
   updateThemeColor();
   $('settingsOverlay').classList.remove('hidden');
   updateDeviceUI();
@@ -1944,6 +2241,12 @@ $('btnGoUsageSettings').addEventListener('click', openGoUsage);
 $('btnCloseGoUsage').addEventListener('click', closeGoUsage);
 $('goUsageOverlay').addEventListener('click', (e) => { if (e.target === $('goUsageOverlay')) closeGoUsage(); });
 $('btnGoUsageRefresh').addEventListener('click', () => loadGoUsage(true));
+$('btnTogglePet').addEventListener('click', () => setPetEnabled(!petEnabled, { toast: true }));
+$('petGrid').addEventListener('click', (e) => {
+  const card = e.target.closest('[data-pet-id]');
+  if (!card) return;
+  setPetCharacter(card.dataset.petId, { toast: true });
+});
 $('themeGrid').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-theme-id]');
   if (!btn) return;
@@ -2132,7 +2435,10 @@ if (window.visualViewport) {
   });
   window.visualViewport.addEventListener('scroll', syncVisualViewport);
 }
-window.addEventListener('resize', syncVisualViewport);
+window.addEventListener('resize', () => {
+  syncVisualViewport();
+  if (petEnabled) applyPetPosition();
+});
 window.addEventListener('orientationchange', () => setTimeout(syncVisualViewport, 300));
 syncVisualViewport();
 
@@ -2196,6 +2502,10 @@ async function bootstrapPrimaryDevice(tok) {
 async function init() {
   renderThemeGrid();
   applyTheme(localStorage.getItem(THEME_KEY) || document.documentElement.dataset.theme || 'auto');
+  loadPetPrefs();
+  bindPetDrag();
+  renderPetGrid();
+  renderPetWidget();
   $('authOverlay').classList.add('hidden');
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
