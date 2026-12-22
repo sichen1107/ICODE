@@ -596,6 +596,138 @@ function listDirectoryPayload(rawPath) {
   };
 }
 
+function opencodeDataDirs() {
+  const dirs = [];
+  const seen = new Set();
+  const add = (p) => {
+    if (!p) return;
+    const resolved = path.resolve(String(p));
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) return;
+    seen.add(key);
+    dirs.push(resolved);
+  };
+  if (config.serviceJson) {
+    const stateDir = path.dirname(path.resolve(config.serviceJson));
+    const localRoot = path.resolve(stateDir, '..', '..');
+    add(path.join(localRoot, 'share', 'opencode'));
+  }
+  if (process.env.XDG_DATA_HOME) add(path.join(process.env.XDG_DATA_HOME, 'opencode'));
+  add(path.join(os.homedir(), '.local', 'share', 'opencode'));
+  return dirs;
+}
+
+function readGoKeyFromDb(dbPath) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const row = db.prepare("select value from credential where integration_id = ? and active = 1 order by time_updated desc limit 1").get('opencode-go');
+      if (row && row.value) {
+        try {
+          const parsed = JSON.parse(String(row.value));
+          const key = parsed && (parsed.key || parsed.access) ? String(parsed.key || parsed.access) : '';
+          if (key) return key;
+        } catch {}
+      }
+    } finally {
+      try { db.close(); } catch {}
+    }
+  } catch {}
+  return '';
+}
+
+function findGoUsageKey() {
+  for (const dir of opencodeDataDirs()) {
+    const dbPath = path.join(dir, 'opencode.db');
+    if (fs.existsSync(dbPath)) {
+      const key = readGoKeyFromDb(dbPath);
+      if (key) return { key, source: 'opencode.db' };
+    }
+  }
+  for (const dir of opencodeDataDirs()) {
+    const authPath = path.join(dir, 'auth.json');
+    try {
+      if (!fs.existsSync(authPath)) continue;
+      const j = JSON.parse(fs.readFileSync(authPath, 'utf8'));
+      const entry = j && j['opencode-go'];
+      const key = entry && (entry.key || entry.access) ? String(entry.key || entry.access) : '';
+      if (key) return { key, source: 'auth.json' };
+    } catch {}
+  }
+  return null;
+}
+
+let goUsageCache = { at: 0, fp: '', payload: null };
+
+async function fetchGoUsage(force = false) {
+  const found = findGoUsageKey();
+  if (!found) {
+    const e = new Error('未找到 OpenCode Go 凭据，请先在 OpenCode 中登录或配置 OpenCode Go API Key');
+    e.status = 404;
+    throw e;
+  }
+  const fp = crypto.createHash('sha256').update(found.key).digest('hex').slice(0, 12);
+  if (!force && goUsageCache.payload && goUsageCache.fp === fp && Date.now() - goUsageCache.at < 30000) {
+    return goUsageCache.payload;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch('https://opencode.ai/zen/go/v1/usage', {
+      method: 'GET',
+      signal: ctrl.signal,
+      headers: {
+        'Authorization': 'Bearer ' + found.key,
+        'Accept': 'application/json, text/plain, */*',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Origin': 'https://opencode.ai',
+        'Referer': 'https://opencode.ai/'
+      }
+    });
+    const text = await res.text();
+    let body = null;
+    try { body = JSON.parse(text); } catch {}
+    if (!res.ok) {
+      let msg = (body && body.error && (body.error.message || body.error.type)) || (body && (body.message || body.detail)) || ('HTTP ' + res.status);
+      if (res.status === 401 || res.status === 403) {
+        msg = res.status === 401 ? 'OpenCode Go 凭据无效或已过期，请在 OpenCode 中重新登录/更新 API Key' : ('OpenCode Go 接口拒绝访问：' + msg);
+      }
+      const e = new Error(msg);
+      e.status = res.status >= 400 && res.status < 600 ? res.status : 502;
+      throw e;
+    }
+    const raw = (body && body.usage) || body || {};
+    const meter = (m) => ({
+      percent: Math.max(0, Math.min(100, Number(m && m.percent) || 0)),
+      limited: !!(m && (m.limited === true || m.status === 'rate-limited')),
+      status: String((m && m.status) || ''),
+      resetsAt: m && m.resetsAt ? String(m.resetsAt) : ''
+    });
+    const payload = {
+      ok: true,
+      source: found.source,
+      usage: {
+        rolling: meter(raw.rolling),
+        weekly: meter(raw.weekly),
+        monthly: meter(raw.monthly)
+      },
+      fetchedAt: Date.now()
+    };
+    goUsageCache = { at: Date.now(), fp, payload };
+    return payload;
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const err = new Error('读取 OpenCode Go 额度超时，请检查网络后重试');
+      err.status = 504;
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleApi(req, res, urlObj) {
   const pathname = urlObj.pathname;
   if (pathname === '/api/push/public-key' && req.method === 'GET') {
@@ -628,6 +760,14 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 200, { ok: true, ...listDirectoryPayload(urlObj.searchParams.get('path') || '') });
     } catch (e) {
       return sendJson(res, e.status || 400, { error: e.message });
+    }
+  }
+
+  if (pathname === '/api/usage/go' && req.method === 'GET') {
+    try {
+      return sendJson(res, 200, await fetchGoUsage(urlObj.searchParams.get('refresh') === '1'));
+    } catch (e) {
+      return sendJson(res, e.status || 502, { error: e.message });
     }
   }
 

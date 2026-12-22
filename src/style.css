@@ -858,3 +858,54 @@ button { cursor: pointer; color: inherit; }
   display: none; align-items: center; justify-content: center;
 }
 .theme-card.is-active .theme-card-check { display: inline-flex; }
+
+/* OpenCode Go usage window */
+.go-usage-sheet { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
+.go-usage-desc { margin: 2px 0 12px; color: var(--muted); font-size: 12px !important; line-height: 1.55; }
+.go-usage-body { min-height: 140px; }
+.go-usage-loading {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 38px 0; color: var(--muted); font-size: 13px;
+}
+.go-usage-empty { text-align: center; padding: 22px 8px 12px; }
+.go-usage-empty .go-empty-icon {
+  width: 34px; height: 34px; border-radius: 50%; margin: 0 auto 8px;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger);
+  font-weight: 750; font-size: 17px;
+}
+.go-usage-empty .go-empty-title { font-size: 14px; font-weight: 680; color: var(--text); }
+.go-usage-empty .go-empty-sub { margin-top: 5px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.go-retry-btn { margin-top: 12px; }
+.go-meters { display: flex; flex-direction: column; gap: 10px; }
+.go-meter-row {
+  --go-tone: #10b981;
+  display: flex; align-items: center; gap: 13px; padding: 12px;
+  border-radius: 16px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow);
+}
+.go-meter-row.tone-ok { --go-tone: #10b981; }
+.go-meter-row.tone-warn { --go-tone: #f59e0b; }
+.go-meter-row.tone-danger { --go-tone: #ef4444; }
+.go-ring {
+  width: 64px; height: 64px; border-radius: 50%; flex: 0 0 auto; position: relative;
+  display: flex; align-items: center; justify-content: center;
+  background: conic-gradient(var(--go-tone) var(--pct), color-mix(in srgb, var(--go-tone) 16%, var(--card)) 0);
+}
+.go-ring::before { content: ''; position: absolute; inset: 6px; border-radius: 50%; background: var(--card); }
+.go-ring-val { position: relative; z-index: 1; font-size: 15px; font-weight: 760; color: var(--text); font-variant-numeric: tabular-nums; }
+.go-meter-info { flex: 1; min-width: 0; }
+.go-meter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.go-meter-name { font-size: 14px; font-weight: 680; color: var(--text); }
+.go-meter-status {
+  flex: 0 0 auto; font-size: 11px; font-weight: 650; color: var(--go-tone);
+  background: color-mix(in srgb, var(--go-tone) 12%, transparent);
+  border-radius: 999px; padding: 2px 7px;
+}
+.go-progress {
+  height: 6px; border-radius: 999px; margin: 6px 0 5px; overflow: hidden;
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+}
+.go-progress i { display: block; height: 100%; border-radius: inherit; background: var(--go-tone); transition: width .35s ease; }
+.go-meter-reset { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.go-usage-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.go-usage-updated { font-size: 11px; color: var(--muted); }

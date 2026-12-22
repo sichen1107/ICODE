@@ -48,6 +48,7 @@ let modelPickerTarget = '';
 let dirState = null;
 let dirSeq = 0;
 let creatingSession = false;
+let goUsageLoading = false;
 
 const THEME_KEY = 'mykkcode.theme';
 const THEMES = [
@@ -1814,6 +1815,102 @@ async function resyncPush() {
   }
 }
 
+// ---------------- OpenCode Go usage ----------------
+
+const GO_USAGE_WINDOWS = [
+  { key: 'rolling', label: '滚动额度', hint: '约 5 小时' },
+  { key: 'weekly', label: '每周额度', hint: '每周' },
+  { key: 'monthly', label: '每月额度', hint: '每月' }
+];
+
+function goUsageTone(percent, limited) {
+  if (limited || percent >= 95) return 'danger';
+  if (percent >= 75) return 'warn';
+  return 'ok';
+}
+
+function formatGoReset(value) {
+  if (!value) return '重置时间未知';
+  const t = new Date(value);
+  if (Number.isNaN(t.getTime())) return String(value);
+  const now = new Date();
+  const diff = t.getTime() - now.getTime();
+  let rel = '';
+  if (diff <= 0) {
+    rel = '即将重置';
+  } else {
+    const mins = Math.floor(diff / 60000);
+    if (mins < 60) rel = Math.max(1, mins) + ' 分钟后重置';
+    else if (mins < 1440) rel = Math.floor(mins / 60) + ' 小时 ' + (mins % 60) + ' 分钟后重置';
+    else rel = Math.floor(mins / 1440) + ' 天 ' + Math.floor((mins % 1440) / 60) + ' 小时后重置';
+  }
+  const hm = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+  let dateLabel;
+  if (t.toDateString() === now.toDateString()) dateLabel = '今天 ' + hm;
+  else if (t.getFullYear() === now.getFullYear()) dateLabel = (t.getMonth() + 1) + '月' + t.getDate() + '日 ' + hm;
+  else dateLabel = t.getFullYear() + '/' + (t.getMonth() + 1) + '/' + t.getDate() + ' ' + hm;
+  return dateLabel + ' · ' + rel;
+}
+
+function renderGoUsage(data) {
+  const usage = (data && data.usage) || {};
+  const rows = GO_USAGE_WINDOWS.map((w) => {
+    const m = usage[w.key] || {};
+    const pct = Math.max(0, Math.min(100, Math.round(Number(m.percent) || 0)));
+    const limited = !!m.limited;
+    const tone = goUsageTone(pct, limited);
+    const status = limited ? '已限流' : (pct >= 95 ? '接近上限' : (pct >= 75 ? '注意用量' : '额度充足'));
+    const reset = formatGoReset(m.resetsAt);
+    return `<div class="go-meter-row tone-${tone}">
+      <div class="go-ring" style="--pct:${pct}%"><span class="go-ring-val">${pct}%</span></div>
+      <div class="go-meter-info">
+        <div class="go-meter-head"><span class="go-meter-name">${esc(w.label)}</span><span class="go-meter-status">${esc(status)}</span></div>
+        <div class="go-progress"><i style="width:${pct}%"></i></div>
+        <div class="go-meter-reset">${esc(reset)}</div>
+      </div>
+    </div>`;
+  }).join('');
+  $('goUsageBody').innerHTML = `<div class="go-meters">${rows}</div>`;
+  $('goUsageUpdated').textContent = '更新于 ' + formatClock((data && data.fetchedAt) || Date.now());
+}
+
+async function loadGoUsage(force = false) {
+  if (goUsageLoading) return;
+  goUsageLoading = true;
+  const btn = $('btnGoUsageRefresh');
+  if (btn) { btn.disabled = true; btn.textContent = force ? '刷新中…' : '读取中…'; }
+  if (force || !$('goUsageBody').querySelector('.go-meter-row')) {
+    $('goUsageBody').innerHTML = '<div class="go-usage-loading"><span class="spinner"></span><span>正在读取 OpenCode Go 额度…</span></div>';
+    $('goUsageUpdated').textContent = '';
+  }
+  try {
+    const data = await apiJson('/api/usage/go' + (force ? '?refresh=1' : ''));
+    renderGoUsage(data);
+  } catch (e) {
+    $('goUsageBody').innerHTML = `<div class="go-usage-empty">
+      <div class="go-empty-icon">!</div>
+      <div class="go-empty-title">读取额度失败</div>
+      <div class="go-empty-sub">${esc(e.message)}</div>
+      <button id="btnGoUsageRetry" class="secondary-btn go-retry-btn" type="button">重试</button>
+    </div>`;
+    $('goUsageUpdated').textContent = '';
+    const retry = $('btnGoUsageRetry');
+    if (retry) retry.addEventListener('click', () => loadGoUsage(true));
+  } finally {
+    goUsageLoading = false;
+    if (btn) { btn.disabled = false; btn.textContent = '刷新额度'; }
+  }
+}
+
+function openGoUsage() {
+  $('goUsageOverlay').classList.remove('hidden');
+  loadGoUsage(false);
+}
+
+function closeGoUsage() {
+  $('goUsageOverlay').classList.add('hidden');
+}
+
 // ---------------- UI bindings ----------------
 
 function openSettings() {
@@ -1842,6 +1939,11 @@ $('btnRefresh').addEventListener('click', async () => {
   if (ok) await loadSessions();
 });
 $('btnSettings').addEventListener('click', openSettings);
+$('btnGoUsage').addEventListener('click', openGoUsage);
+$('btnGoUsageSettings').addEventListener('click', openGoUsage);
+$('btnCloseGoUsage').addEventListener('click', closeGoUsage);
+$('goUsageOverlay').addEventListener('click', (e) => { if (e.target === $('goUsageOverlay')) closeGoUsage(); });
+$('btnGoUsageRefresh').addEventListener('click', () => loadGoUsage(true));
 $('themeGrid').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-theme-id]');
   if (!btn) return;

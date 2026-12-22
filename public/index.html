@@ -20,7 +20,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" type="image/png" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="/assets/app.6b146528.css">
+  <link rel="stylesheet" href="/assets/app.1a618608.css">
   <title>ICODE</title>
 </head>
 <body>
@@ -45,6 +45,9 @@
           <div class="top-actions">
             <button id="btnRefresh" class="icon-btn" aria-label="刷新" title="刷新">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>
+            </button>
+            <button id="btnGoUsage" class="icon-btn" aria-label="OpenCode Go 额度" title="OpenCode Go 额度">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 17.5a8.5 8.5 0 1 1 15.6 0"/><path d="M12 13.5l4.2-4.2"/><circle cx="12" cy="13.5" r="1.5" fill="currentColor" stroke="none"/></svg>
             </button>
             <button id="btnSettings" class="icon-btn" aria-label="设置" title="设置">
               <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.08A1.7 1.7 0 0 0 9 19.36a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.08A1.7 1.7 0 0 0 4.64 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.64a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.08A1.7 1.7 0 0 0 15 4.64a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.36 9c.23.6.8 1.02 1.56 1.03H21a2 2 0 1 1 0 4h-.08a1.7 1.7 0 0 0-1.52 1Z"/></svg>
@@ -148,6 +151,13 @@
       </div>
       <div class="setting-row">
         <div>
+          <div class="setting-title">OpenCode Go 额度</div>
+          <div class="setting-desc">查看滚动、每周、每月额度使用比例和重置时间。</div>
+        </div>
+        <button id="btnGoUsageSettings" class="secondary-btn">查看额度</button>
+      </div>
+      <div class="setting-row">
+        <div>
           <div class="setting-title">手机通知</div>
           <div class="setting-desc" id="notifyStatus">检测中…</div>
         </div>
@@ -177,7 +187,7 @@
       <p class="hint">点击会话页顶部模型条可切换当前会话模型；新建会话时可选择电脑目录和模型。</p>
       <p class="hint">图片/文件：点输入框右侧回形针添加，支持相册、拍照和文件，单文件约 15MB。</p>
       <p class="hint">iPhone 需 iOS 16.4+：先分享 → 添加到主屏幕，再从主屏幕图标打开并允许通知。</p>
-      <p class="hint">ICODE v0.5.2 · 多电脑版</p>
+      <p class="hint">ICODE v0.5.3 · 多电脑版</p>
     </div>
   </div>
 
@@ -298,7 +308,24 @@
     </div>
   </div>
 
+  <div id="goUsageOverlay" class="overlay top-overlay hidden">
+    <div class="sheet go-usage-sheet">
+      <div class="sheet-head">
+        <h2>OpenCode Go 额度</h2>
+        <button id="btnCloseGoUsage" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <p class="go-usage-desc">当前电脑 OpenCode Go 的滚动（约 5 小时）、每周和每月额度。</p>
+      <div id="goUsageBody" class="go-usage-body"></div>
+      <div class="go-usage-foot">
+        <span id="goUsageUpdated" class="go-usage-updated"></span>
+        <button id="btnGoUsageRefresh" class="secondary-btn" type="button">刷新额度</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.6bacb31d.js"></script>
+  <script src="/assets/app.1c5877ed.js"></script>
 </body>
 </html>
