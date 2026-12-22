@@ -1831,49 +1831,6 @@ async function resyncPush() {
 // ---------------- Desktop pet ----------------
 
 const PET_CHARACTERS = {
-  wolfdog: {
-    id: 'wolfdog', name: '狼帽狗狗', desc: '戴狼头套偷看的狗狗',
-    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-      <ellipse cx="68" cy="114" rx="34" ry="5" fill="rgba(2,6,23,.16)"/>
-      <path d="M46 119 q-3 -35 26 -39 q35 -3 39 36 q0 3 -4 3 Z" fill="#b98256"/>
-      <ellipse cx="83" cy="106" rx="20" ry="12" fill="#f1e3d0"/>
-      <path d="M46 32 L50 5 L68 20 Z" fill="#7b8794"/>
-      <path d="M49 24 L51 12 L60 19 Z" fill="#e5e7eb"/>
-      <path d="M86 20 L103 4 L107 34 Z" fill="#7b8794"/>
-      <path d="M94 15 L102 10 L103 24 Z" fill="#e5e7eb"/>
-      <path d="M34 54 q-2 -24 18 -34 q8 -5 24 -5 q25 0 35 18 q10 16 3 37 q-9 25 -34 29 q-28 4 -39 -14 q-8 -14 -7 -31 Z" fill="#7f8b98"/>
-      <ellipse cx="42" cy="45" rx="10" ry="9" fill="#8d99a6"/>
-      <ellipse cx="59" cy="29" rx="12" ry="9" fill="#8d99a6"/>
-      <ellipse cx="83" cy="27" rx="13" ry="9" fill="#8d99a6"/>
-      <ellipse cx="104" cy="37" rx="10" ry="10" fill="#8d99a6"/>
-      <ellipse cx="111" cy="56" rx="9" ry="11" fill="#7f8b98"/>
-      <ellipse cx="103" cy="79" rx="10" ry="10" fill="#7f8b98"/>
-      <ellipse cx="82" cy="92" rx="14" ry="9" fill="#7f8b98"/>
-      <ellipse cx="67" cy="29" rx="26" ry="16" fill="#95a2af"/>
-      <ellipse cx="66" cy="24" rx="11" ry="8" fill="#0f172a"/>
-      <ellipse cx="63" cy="21.5" rx="3" ry="2" fill="#64748b"/>
-      <path d="M52 38 l5 9 l5 -8 Z" fill="#fff7ed"/>
-      <path d="M75 40 l5 9 l5 -8 Z" fill="#fff7ed"/>
-      <ellipse cx="76" cy="66" rx="28" ry="24" fill="#1f2937"/>
-      <ellipse cx="78" cy="67" rx="26" ry="22" fill="#2f3742"/>
-      <ellipse cx="80" cy="68" rx="23" ry="21" fill="#c28d60"/>
-      <ellipse cx="80" cy="60" rx="15" ry="8" fill="#b37c50" opacity=".45"/>
-      <path d="M69 58 q5 -3 10 0 M86 58 q5 -3 10 0" stroke="#7c5334" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-      <g class="pet-eye"><ellipse cx="73" cy="66" rx="4.4" ry="3.3" fill="#fbbf24"/><ellipse cx="73.5" cy="66" rx="2" ry="2.6" fill="#1f2937"/><circle cx="72.5" cy="64.9" r=".9" fill="#fff"/></g>
-      <g class="pet-eye"><ellipse cx="94" cy="65" rx="4.4" ry="3.3" fill="#fbbf24"/><ellipse cx="94.5" cy="65" rx="2" ry="2.6" fill="#1f2937"/><circle cx="93.5" cy="63.9" r=".9" fill="#fff"/></g>
-      <ellipse cx="80" cy="82" rx="18" ry="12" fill="#e8c3a4"/>
-      <ellipse cx="80" cy="78" rx="10" ry="7" fill="#d9a2a0"/>
-      <ellipse cx="80" cy="75.5" rx="6.5" ry="4.2" fill="#b97c7c"/>
-      <circle cx="77.5" cy="75" r="1.4" fill="#6b3f45"/><circle cx="82.5" cy="75" r="1.4" fill="#6b3f45"/>
-      <path class="pet-mouth" d="M80 79 v4 M80 83 q-5 2 -9 -1 M80 83 q5 2 9 -1" stroke="#7c4a43" stroke-width="2" fill="none" stroke-linecap="round"/>
-      <path d="M75 86 q5 4 10 0" stroke="#c27d73" stroke-width="2" fill="none" stroke-linecap="round"/>
-      <ellipse cx="28" cy="82" rx="7" ry="9" fill="#c28d60"/>
-      <path d="M24 80 q4 -2 7 1 M24 85 q4 -2 7 1" stroke="#8f5f38" stroke-width="1.4" fill="none" stroke-linecap="round"/>
-      <rect x="2" y="0" width="24" height="120" rx="4" fill="#111827"/>
-      <rect x="7" y="0" width="5" height="120" fill="#374151" opacity=".65"/>
-      <rect x="20" y="0" width="3" height="120" fill="#000" opacity=".4"/>
-    </svg>`
-  },
   robot: {
     id: 'robot', name: '小 I 机器人', desc: 'IC 星环小机器人',
     svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
@@ -1891,6 +1848,56 @@ const PET_CHARACTERS = {
       <path class="pet-mouth" d="M53 54 q7 5 14 0" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round"/>
       <path d="M60 18V9" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
       <circle cx="60" cy="8" r="5.5" fill="#fbbf24"/>
+    </svg>`
+  },
+  doraemon: {
+    id: 'doraemon', name: '哆啦爱梦', desc: '口袋里有好多道具',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="112" rx="31" ry="5.5" fill="rgba(2,6,23,.16)"/>
+      <ellipse cx="45" cy="105" rx="12" ry="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+      <ellipse cx="75" cy="105" rx="12" ry="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+      <ellipse cx="27" cy="77" rx="8" ry="12" fill="#2f9bf0"/>
+      <ellipse cx="93" cy="77" rx="8" ry="12" fill="#2f9bf0"/>
+      <rect x="28" y="58" width="64" height="49" rx="24" fill="#2f9bf0"/>
+      <ellipse cx="60" cy="86" rx="24" ry="20" fill="#f8fafc"/>
+      <path d="M44 82 q16 -8 32 0 l-4 13 q-12 7 -24 0 Z" fill="#f8fafc" stroke="#94a3b8" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M30 61 q30 8 60 0 v7 q-30 8 -60 0 Z" fill="#ef4444"/>
+      <circle cx="60" cy="68" r="6" fill="#fbbf24" stroke="#d97706" stroke-width="1.4"/>
+      <path d="M57 68 h6 M60 68 v3" stroke="#92400e" stroke-width="1.4" stroke-linecap="round"/>
+      <ellipse cx="60" cy="39" rx="35" ry="30" fill="#2f9bf0"/>
+      <ellipse cx="60" cy="47" rx="27" ry="22" fill="#f8fafc"/>
+      <g class="pet-eye"><ellipse cx="51" cy="34" rx="6.2" ry="8.2" fill="#ffffff" stroke="#1e3a5f" stroke-width="1.5"/><circle cx="54" cy="37" r="2.3" fill="#0f172a"/><circle cx="53.3" cy="36.2" r=".8" fill="#fff"/></g>
+      <g class="pet-eye"><ellipse cx="69" cy="34" rx="6.2" ry="8.2" fill="#ffffff" stroke="#1e3a5f" stroke-width="1.5"/><circle cx="72" cy="37" r="2.3" fill="#0f172a"/><circle cx="71.3" cy="36.2" r=".8" fill="#fff"/></g>
+      <circle cx="60" cy="43" r="4.5" fill="#ef4444"/>
+      <circle cx="58.6" cy="41.6" r="1.3" fill="#fecaca"/>
+      <path class="pet-mouth" d="M60 47 v4 M60 51 q-9 8 -17 1 M60 51 q9 8 17 1" fill="none" stroke="#1e3a5f" stroke-width="2.1" stroke-linecap="round"/>
+      <path d="M27 46 l9 2 M26 52 l10 0 M28 58 l9 -2 M93 46 l-9 2 M94 52 l-10 0 M92 58 l-9 -2" stroke="#1e3a5f" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>`
+  },
+  bully: {
+    id: 'bully', name: '恶霸犬', desc: '外表凶凶内心软软',
+    svg: `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="60" cy="112" rx="34" ry="5.5" fill="rgba(2,6,23,.16)"/>
+      <ellipse cx="41" cy="105" rx="12" ry="6.5" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.4"/>
+      <ellipse cx="79" cy="105" rx="12" ry="6.5" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.4"/>
+      <path d="M22 88 q0 -28 38 -28 q38 0 38 28 q0 17 -17 19 H39 q-17 -2 -17 -19 Z" fill="#64748b"/>
+      <ellipse cx="60" cy="88" rx="24" ry="20" fill="#eef2f6"/>
+      <path d="M27 86 q33 16 66 0" fill="none" stroke="#cbd5e1" stroke-width="5" stroke-dasharray="5 4" stroke-linecap="round"/>
+      <path d="M28 24 L23 17 L39 18 Z" fill="#475569"/>
+      <path d="M92 24 L97 17 L81 18 Z" fill="#475569"/>
+      <rect x="22" y="16" width="76" height="58" rx="25" fill="#64748b"/>
+      <ellipse cx="36" cy="48" rx="11" ry="12" fill="#94a3b8" opacity=".3"/>
+      <ellipse cx="84" cy="48" rx="11" ry="12" fill="#94a3b8" opacity=".3"/>
+      <path d="M37 35 q10 -4 18 2 M83 35 q-10 -4 -18 2" fill="none" stroke="#334155" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M50 30 q10 4 20 0" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round"/>
+      <g class="pet-eye"><ellipse cx="46" cy="44" rx="5" ry="4" fill="#fbbf24"/><circle cx="47" cy="44" r="2.2" fill="#1e293b"/><circle cx="46.2" cy="43.2" r=".8" fill="#fff"/></g>
+      <g class="pet-eye"><ellipse cx="74" cy="44" rx="5" ry="4" fill="#fbbf24"/><circle cx="73" cy="44" r="2.2" fill="#1e293b"/><circle cx="72.2" cy="43.2" r=".8" fill="#fff"/></g>
+      <path d="M38 49 q22 -6 44 0 q7 13 -6 22 q-16 7 -32 0 q-13 -9 -6 -22 Z" fill="#e2e8f0"/>
+      <ellipse cx="60" cy="55" rx="9" ry="6" fill="#d99a9a"/>
+      <circle cx="56.5" cy="55" r="1.5" fill="#7f1d1d"/><circle cx="63.5" cy="55" r="1.5" fill="#7f1d1d"/>
+      <path class="pet-mouth" d="M60 61 v5 M60 66 q-12 6 -22 0 M60 66 q12 6 22 0" fill="none" stroke="#475569" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M51 70 l4 -7 l4 7 Z M63 70 l4 -7 l4 7 Z" fill="#fff7ed" stroke="#94a3b8" stroke-width="1"/>
+      <path d="M43 82 q7 6 14 2 M77 82 q-7 6 -14 2" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
     </svg>`
   },
   cat: {
@@ -1995,6 +2002,10 @@ function loadPetPrefs() {
   try {
     const c = localStorage.getItem(PET_KEY_CHAR);
     if (c && PET_CHARACTERS[c]) petCharacter = c;
+    else {
+      petCharacter = 'robot';
+      if (c) { try { localStorage.removeItem(PET_KEY_CHAR); } catch {} }
+    }
   } catch {}
   try {
     const p = JSON.parse(localStorage.getItem(PET_KEY_POS) || 'null');
