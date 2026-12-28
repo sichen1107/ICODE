@@ -29,6 +29,10 @@ let refreshSeq = 0;
 let loadingChat = false;
 let lastChatSignature = '';
 let sending = false;
+let pendingForms = [];
+let activeForm = null;
+let formSubmitting = false;
+let formPollSeq = 0;
 let pushSyncOk = -1;
 let lastPushSyncAt = 0;
 const MAX_ATTACHMENTS = 6;
@@ -97,6 +101,80 @@ function loadDevices() {
 }
 function saveDevices() { writeJson(LS_DEVICES, devices); }
 function saveActive() { try { localStorage.setItem(LS_ACTIVE, activeDeviceId || ''); } catch {} }
+
+// ---------------- App icon badge (unread message count) ----------------
+
+const BADGE_CACHE_KEY = 'mykkcode.badgeCounts.v1';
+
+function applyWindowBadge(count) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  try {
+    if (n > 0) {
+      if (typeof navigator.setAppBadge === 'function') {
+        const p = navigator.setAppBadge(n);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } else if (typeof navigator.clearAppBadge === 'function') {
+      const p = navigator.clearAppBadge();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  } catch {}
+}
+
+function postSwMessage(msg) {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    const sw = navigator.serviceWorker;
+    const send = (worker) => { if (worker) { try { worker.postMessage(msg); } catch {} } };
+    if (sw.controller) send(sw.controller);
+    else if (sw.ready) sw.ready.then((reg) => send(reg.active || sw.controller)).catch(() => {});
+  } catch {}
+}
+
+function syncBadgeCountsToSw(counts = {}) {
+  const knownIds = devices.map((d) => d.id).filter(Boolean);
+  const cached = readJson(BADGE_CACHE_KEY, {});
+  const nextCache = {};
+  for (const id of knownIds) {
+    if (cached && Object.prototype.hasOwnProperty.call(cached, id)) {
+      nextCache[id] = Math.max(0, Math.floor(Number(cached[id]) || 0));
+    }
+  }
+  const fresh = {};
+  for (const [id, val] of Object.entries(counts || {})) {
+    if (!knownIds.includes(id)) continue;
+    const n = Math.max(0, Math.floor(Number(val) || 0));
+    nextCache[id] = n;
+    fresh[id] = n;
+  }
+  writeJson(BADGE_CACHE_KEY, nextCache);
+  const total = Object.values(nextCache).reduce((sum, n) => sum + n, 0);
+  applyWindowBadge(total);
+  postSwMessage({ type: 'badge-sync', counts: fresh, knownIds });
+}
+
+async function refreshDeviceBadge(dev) {
+  if (!dev || !dev.id) return;
+  try {
+    const data = await deviceJson(dev, '/api/unread');
+    const map = data && data.data && typeof data.data === 'object' ? data.data : {};
+    syncBadgeCountsToSw({ [dev.id]: Object.keys(map).length });
+  } catch {}
+}
+
+async function refreshAllDeviceBadges() {
+  if (!devices.length) { applyWindowBadge(0); return; }
+  const results = await Promise.all(devices.map(async (dev) => {
+    try {
+      const data = await deviceJson(dev, '/api/unread');
+      const map = data && data.data && typeof data.data === 'object' ? data.data : {};
+      return [dev.id, Object.keys(map).length];
+    } catch { return null; }
+  }));
+  const counts = {};
+  for (const r of results) if (r) counts[r[0]] = r[1];
+  syncBadgeCountsToSw(counts);
+}
 
 function normBase(u) { return String(u || '').replace(/\/+$/, ''); }
 function deviceHost(d) { try { return new URL(d.baseUrl).host; } catch { return d.baseUrl || ''; } }
@@ -321,6 +399,9 @@ async function saveRename() {
 
 function resetDeviceScopedState() {
   clearChatTimer(); clearListTimer();
+  closeForm();
+  pendingForms = [];
+  formPollSeq += 1;
   refreshSeq += 1; listSeq += 1;
   sessions = [];
   sessionQuery = '';
@@ -349,6 +430,9 @@ function resetDeviceScopedState() {
 
 function closeSessionOnly() {
   clearChatTimer();
+  closeForm();
+  pendingForms = [];
+  formPollSeq += 1;
   currentSessionId = '';
   currentSessionTitle = '';
   lastChatSignature = '';
@@ -381,6 +465,8 @@ async function removeDevice(id) {
   if (!confirm(`删除电脑「${d.name || deviceHost(d)}」？`)) return;
   devices = devices.filter((x) => x.id !== id);
   saveDevices();
+  syncBadgeCountsToSw({});
+  refreshAllDeviceBadges();
   if (activeDeviceId === id) {
     const primary = primaryDevice() || devices[0];
     if (primary) {
@@ -500,6 +586,7 @@ async function addDeviceFromLink() {
       devices[idx] = dev;
     } else devices.push(dev);
     saveDevices();
+    refreshAllDeviceBadges();
     // If notifications are already enabled on this phone, register this phone's subscription on the new PC too.
     try {
       if ('Notification' in window && Notification.permission === 'granted') {
@@ -564,6 +651,9 @@ function showView(name) {
   }
   if (name === 'list') {
     clearChatTimer();
+    closeForm();
+    pendingForms = [];
+    formPollSeq += 1;
     loadSessions();
     scheduleListRefresh();
   } else {
@@ -626,6 +716,15 @@ function unreadLabel(type) {
   }
 }
 
+function isSessionBusy(s) {
+  const t = s && s.time;
+  if (!t) return false;
+  const busy = Number(t.busy);
+  if (!Number.isFinite(busy) || busy <= 0) return false;
+  const idle = Number(t.idle);
+  return !Number.isFinite(idle) || idle <= 0 || busy > idle;
+}
+
 function renderSessions() {
   const box = $('sessionList');
   updatePetState();
@@ -650,7 +749,7 @@ function renderSessions() {
     const title = s.title || '未命名任务';
     const dir = (s.location && s.location.directory) || '';
     const ts = (s.time && (s.time.updated || s.time.created)) || 0;
-    const busy = s.time && s.time.busy && s.time.idle && s.time.busy > s.time.idle;
+    const busy = isSessionBusy(s);
     const unread = s.unread && s.unread.at ? s.unread : null;
     html.push(`
       <div class="session-swipe" data-sid="${esc(s.id)}">
@@ -856,6 +955,7 @@ async function loadSessions(silent = false) {
     sessions = Array.isArray(data.data) ? data.data : [];
     writeCache(sessionsCacheKey(scope), sessions);
     renderSessions();
+    if (activeDeviceId === devId) refreshDeviceBadge(activeDevice());
   } catch (e) {
     if (seq !== listSeq || scope !== listScope || devId !== activeDeviceId) return;
     if (!silent) {
@@ -874,13 +974,19 @@ async function markSessionRead(sid, force = false) {
   if (!force && now - lastReadPostAt < 3000) return;
   lastReadPostAt = now;
   const devId = dev.id;
+  let readResult = null;
   try {
-    await deviceJson(dev, '/api/unread/read', {
+    readResult = await deviceJson(dev, '/api/unread/read', {
       method: 'POST',
       body: JSON.stringify({ sessionId: sid })
     });
   } catch {
     return;
+  }
+  if (readResult && typeof readResult.badgeCount === 'number') {
+    syncBadgeCountsToSw({ [dev.id]: readResult.badgeCount });
+  } else {
+    refreshDeviceBadge(dev);
   }
   // Clear cached unread flags for this device so returning to the list is immediate.
   for (const scope of ['recent', 'all']) {
@@ -923,6 +1029,9 @@ function updateChatModeUI() {
 }
 
 function openSession(sid) {
+  closeForm();
+  pendingForms = [];
+  formPollSeq += 1;
   currentSessionId = sid;
   currentSessionTitle = '';
   setTaskBusy(false);
@@ -1003,7 +1112,7 @@ async function refreshSession(force) {
       $('chatTitle').textContent = currentSessionTitle;
       const dir = (s.location && s.location.directory) || '';
       $('chatSub').textContent = chatSubText(dir);
-      setTaskBusy(!!(s.time && s.time.busy && s.time.idle && s.time.busy > s.time.idle));
+      setTaskBusy(isSessionBusy(s));
       if (s.model && s.model.id) {
         currentSessionModel = { id: String(s.model.id), providerID: String(s.model.providerID || ''), variant: String(s.model.variant || '') };
       }
@@ -1035,7 +1144,419 @@ async function refreshSession(force) {
       $('messageList').innerHTML = `<div class="empty-state"><div class="empty-icon">!</div><div class="empty-title">消息加载失败</div><div class="empty-sub">${esc(e.message)}</div></div>`;
     }
   } finally {
+    if (sid === currentSessionId && devId === activeDeviceId) {
+      await loadPendingForms();
+    }
     loadingChat = false;
+  }
+}
+
+function formVisible(field, values) {
+  if (!Array.isArray(field.when) || !field.when.length) return true;
+  return field.when.every((condition) => {
+    const actual = values[condition.key];
+    if (condition.op === 'neq') {
+      return actual !== condition.value;
+    }
+    return actual === condition.value;
+  });
+}
+
+function readFormValues() {
+  const values = {};
+  document
+    .querySelectorAll('#formFields [data-form-key]')
+    .forEach((element) => {
+      const key = element.dataset.formKey;
+      if (!key) return;
+      if (element.type === 'checkbox') {
+        values[key] = element.checked;
+        return;
+      }
+      if (element.type === 'number') {
+        values[key] = element.value === ''
+          ? undefined
+          : element.step === '1'
+            ? Number.parseInt(element.value, 10)
+            : Number(element.value);
+        return;
+      }
+      values[key] = element.value;
+    });
+  return values;
+}
+
+function updateFormConditionalFields() {
+  const values = readFormValues();
+  document
+    .querySelectorAll('#formFields [data-field-key]')
+    .forEach((fieldElement) => {
+      const key = fieldElement.dataset.fieldKey;
+      const field = (activeForm && Array.isArray(activeForm.fields))
+        ? activeForm.fields.find((item) => item.key === key)
+        : null;
+      if (!field) return;
+      fieldElement.classList.toggle(
+        'hidden',
+        field.hidden || !formVisible(field, values)
+      );
+    });
+}
+
+function formFieldControl(field) {
+  const type = field.type || 'string';
+  const options = Array.isArray(field.options) ? field.options : [];
+  const defaultValue = field.default;
+
+  if (type === 'external') {
+    return `
+      <a
+        class="secondary-btn"
+        href="${esc(field.url || '')}"
+        target="_blank"
+        rel="noopener"
+      >
+        打开链接
+      </a>
+    `;
+  }
+
+  if (type === 'boolean') {
+    return `
+      <label class="form-check">
+        <input
+          data-form-key="${esc(field.key)}"
+          type="checkbox"
+          ${defaultValue ? 'checked' : ''}
+        >
+        <span>${esc(field.placeholder || '启用')}</span>
+      </label>
+    `;
+  }
+
+  let html = '';
+
+  if (options.length && (type === 'string' || type === 'multiselect')) {
+    html += `
+      <div class="form-options">
+        ${options.map((option) => `
+          <button
+            type="button"
+            class="form-option"
+            data-opt-key="${esc(field.key)}"
+            data-opt-value="${esc(option.value)}"
+          >
+            ${esc(option.label || option.value)}
+            ${option.description
+              ? `<small>${esc(option.description)}</small>`
+              : ''}
+          </button>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  if (type === 'string' && options.length && !field.custom) {
+    html += `
+      <input
+        type="hidden"
+        data-form-key="${esc(field.key)}"
+        value="${esc(defaultValue == null ? '' : defaultValue)}"
+      >
+    `;
+    return html;
+  }
+
+  if (type === 'multiselect') {
+    const initialValue = Array.isArray(defaultValue)
+      ? defaultValue.join(', ')
+      : defaultValue || '';
+    html += `
+      <input
+        class="form-control"
+        data-form-key="${esc(field.key)}"
+        data-form-multi="true"
+        type="text"
+        value="${esc(initialValue)}"
+        placeholder="${esc(field.placeholder || '可输入逗号分隔的值')}"
+      >
+    `;
+    return html;
+  }
+
+  if (type === 'number' || type === 'integer') {
+    html += `
+      <input
+        class="form-control"
+        data-form-key="${esc(field.key)}"
+        type="number"
+        ${type === 'integer' ? 'step="1"' : ''}
+        ${field.minimum != null ? `min="${esc(field.minimum)}"` : ''}
+        ${field.maximum != null ? `max="${esc(field.maximum)}"` : ''}
+        value="${esc(defaultValue == null ? '' : defaultValue)}"
+        placeholder="${esc(field.placeholder || '')}"
+      >
+    `;
+    return html;
+  }
+
+  html += `
+    <input
+      class="form-control"
+      data-form-key="${esc(field.key)}"
+      type="text"
+      value="${esc(defaultValue == null ? '' : defaultValue)}"
+      placeholder="${esc(field.placeholder || '')}"
+      ${field.minLength != null ? `minlength="${esc(field.minLength)}"` : ''}
+      ${field.maxLength != null ? `maxlength="${esc(field.maxLength)}"` : ''}
+      ${field.pattern ? `pattern="${esc(field.pattern)}"` : ''}
+    >
+  `;
+
+  return html;
+}
+
+function renderForm(form) {
+  activeForm = form;
+  $('formTitle').textContent = form.title || '需要回答问题';
+  $('formDescription').textContent = form.description || '';
+
+  const fields = Array.isArray(form.fields) ? form.fields : [];
+  $('formFields').innerHTML = fields
+    .filter((field) => !field.hidden)
+    .map((field) => `
+      <div
+        class="form-field"
+        data-field-key="${esc(field.key)}"
+      >
+        <div class="form-label">
+          ${esc(field.title || field.key)}
+          ${field.required ? ' *' : ''}
+        </div>
+        ${field.description
+          ? `<div class="form-desc">${esc(field.description)}</div>`
+          : ''}
+        ${formFieldControl(field)}
+      </div>
+    `)
+    .join('');
+
+  $('formError').textContent = '';
+  $('formError').classList.add('hidden');
+  $('formOverlay').classList.remove('hidden');
+
+  $('formFields')
+    .querySelectorAll('[data-form-key]')
+    .forEach((element) => {
+      element.addEventListener('input', updateFormConditionalFields);
+      element.addEventListener('change', updateFormConditionalFields);
+    });
+
+  $('formFields')
+    .querySelectorAll('.form-option')
+    .forEach((button) => {
+      button.addEventListener('click', () => {
+        const key = button.dataset.optKey;
+        const field = fields.find((item) => item.key === key);
+        if (!field) return;
+        if (field.type === 'multiselect') {
+          button.classList.toggle('selected');
+        } else {
+          button
+            .parentElement
+            .querySelectorAll('.form-option')
+            .forEach((item) => item.classList.remove('selected'));
+          button.classList.add('selected');
+          const input = button.parentElement.nextElementSibling;
+          if (input && input.dataset.formKey === key) {
+            input.value = button.dataset.optValue;
+          }
+        }
+        updateFormConditionalFields();
+      });
+    });
+
+  updateFormConditionalFields();
+}
+
+function closeForm() {
+  activeForm = null;
+  formSubmitting = false;
+  $('formOverlay').classList.add('hidden');
+}
+
+async function loadPendingForms() {
+  if (!currentSessionId) return;
+  const sid = currentSessionId;
+  const deviceId = activeDeviceId;
+  const seq = ++formPollSeq;
+  try {
+    const response = await apiJson(
+      `/api/session/${encodeURIComponent(sid)}/form`
+    );
+    if (
+      seq !== formPollSeq ||
+      sid !== currentSessionId ||
+      deviceId !== activeDeviceId
+    ) {
+      return;
+    }
+    const rows = Array.isArray(response.data)
+      ? response.data
+      : [];
+    pendingForms = rows.filter((form) => {
+      return !form.status || form.status === 'pending';
+    });
+    if (
+      activeForm &&
+      !pendingForms.some((form) => form.id === activeForm.id)
+    ) {
+      closeForm();
+    }
+    if (!activeForm && pendingForms.length) {
+      renderForm(pendingForms[0]);
+    }
+  } catch {
+    // 表单接口失败不应中断消息轮询
+  }
+}
+
+function buildFormAnswer() {
+  const values = readFormValues();
+  const answer = {};
+  const fields = Array.isArray(activeForm && activeForm.fields)
+    ? activeForm.fields
+    : [];
+  for (const field of fields) {
+    if (field.hidden || field.type === 'external') continue;
+    if (!formVisible(field, values)) continue;
+    let value = values[field.key];
+    if (field.type === 'multiselect') {
+      const selectedOptions = Array.from(
+        document.querySelectorAll(
+          `[data-opt-key="${CSS.escape(field.key)}"].selected`
+        )
+      ).map((element) => element.dataset.optValue);
+      const typedValues = String(value || '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      value = Array.from(new Set([
+        ...typedValues,
+        ...selectedOptions
+      ]));
+    }
+    if (field.type === 'integer' && value !== undefined && value !== '') {
+      value = Number.parseInt(value, 10);
+    }
+    if (field.type === 'number' && value !== undefined && value !== '') {
+      value = Number(value);
+    }
+    const empty =
+      value === undefined ||
+      value === '' ||
+      (Array.isArray(value) && value.length === 0);
+    if (empty && field.required) {
+      throw new Error(`请填写：${field.title || field.key}`);
+    }
+    if (!empty) {
+      answer[field.key] = value;
+    }
+  }
+  return answer;
+}
+
+async function submitForm() {
+  if (!activeForm || formSubmitting) return;
+  let answer;
+  try {
+    answer = buildFormAnswer();
+  } catch (error) {
+    $('formError').textContent = error.message;
+    $('formError').classList.remove('hidden');
+    return;
+  }
+
+  formSubmitting = true;
+  $('btnSubmitForm').disabled = true;
+  $('btnCancelForm').disabled = true;
+  $('btnSubmitForm').textContent = '提交中…';
+
+  try {
+    const response = await api(
+      `/api/session/${encodeURIComponent(currentSessionId)}/form/` +
+      `${encodeURIComponent(activeForm.id)}/reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ answer })
+      }
+    );
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 400) {
+        throw new Error(body.message || body.error || '回答格式不正确');
+      }
+      if (response.status === 404) {
+        throw new Error('表单不存在或已经失效');
+      }
+      if (response.status === 409) {
+        throw new Error('表单已经被处理');
+      }
+      throw new Error(body.message || body.error || `HTTP ${response.status}`);
+    }
+    toast('回答已提交');
+    closeForm();
+    await refreshSession(true);
+  } catch (error) {
+    $('formError').textContent = `提交失败：${error.message}`;
+    $('formError').classList.remove('hidden');
+  } finally {
+    formSubmitting = false;
+    $('btnSubmitForm').disabled = false;
+    $('btnCancelForm').disabled = false;
+    $('btnSubmitForm').textContent = '提交回答';
+  }
+}
+
+async function cancelForm() {
+  if (!activeForm || formSubmitting) return;
+  const confirmed = window.confirm('确定取消这个表单吗？');
+  if (!confirmed) return;
+
+  formSubmitting = true;
+  $('btnCancelForm').disabled = true;
+  $('btnSubmitForm').disabled = true;
+  $('btnCancelForm').textContent = '取消中…';
+
+  try {
+    const response = await api(
+      `/api/session/${encodeURIComponent(currentSessionId)}/form/` +
+      `${encodeURIComponent(activeForm.id)}` +
+      `?message=${encodeURIComponent('手机端用户取消')}`,
+      {
+        method: 'DELETE'
+      }
+    );
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 404) {
+        throw new Error('表单不存在或已经失效');
+      }
+      if (response.status === 409) {
+        throw new Error('表单已经被处理');
+      }
+      throw new Error(body.message || body.error || `HTTP ${response.status}`);
+    }
+    toast('表单已取消');
+    closeForm();
+    await refreshSession(true);
+  } catch (error) {
+    toast(`取消失败：${error.message}`, 4000);
+  } finally {
+    formSubmitting = false;
+    $('btnCancelForm').disabled = false;
+    $('btnSubmitForm').disabled = false;
+    $('btnCancelForm').textContent = '取消表单';
   }
 }
 
@@ -2694,6 +3215,8 @@ $('btnBack').addEventListener('click', () => { location.hash = '#/device/' + enc
 $('btnChatRefresh').addEventListener('click', () => refreshSession(true));
 $('btnToggleTurns').addEventListener('click', toggleChatTurns);
 $('btnSend').addEventListener('click', sendPrompt);
+$('btnSubmitForm').addEventListener('click', submitForm);
+$('btnCancelForm').addEventListener('click', cancelForm);
 $('btnCancelTask').addEventListener('click', cancelCurrentTask);
 $('btnAttach').addEventListener('click', () => $('fileInput').click());
 $('fileInput').addEventListener('change', async (e) => {
@@ -2722,15 +3245,6 @@ $('scopeTabs').addEventListener('click', (e) => {
 $('btnTogglePush').addEventListener('click', togglePush);
 $('btnTestPush').addEventListener('click', testPush);
 $('promptInput').addEventListener('input', autoGrow);
-$('promptInput').addEventListener('focus', () => {
-  // Keep the newest messages visible and avoid iOS jumping the viewport to the top.
-  setTimeout(() => {
-    try { window.scrollTo(0, 0); } catch {}
-    const box = $('messageList');
-    if (box) box.scrollTop = box.scrollHeight;
-    syncVisualViewport();
-  }, 320);
-});
 $('promptInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -2758,37 +3272,109 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') return;
   if (currentSessionId) refreshSession(false);
   else if ($('listView').classList.contains('active')) loadSessions(true);
+  refreshAllDeviceBadges();
   if ('Notification' in window && Notification.permission === 'granted' && Date.now() - lastPushSyncAt > 60000) {
     ensurePushSynced().then(() => updateNotifyStatus()).catch(() => {});
   }
 });
 
 let swRefreshing = false;
-function syncVisualViewport() {
-  const app = $('app');
-  const vv = window.visualViewport;
-  if (!app || !vv) return;
-  app.style.height = Math.round(vv.height) + 'px';
-  app.style.transform = `translateY(${Math.round(vv.offsetTop || 0)}px)`;
+let vvHoldUntil = 0;
+let vvHoldRaf = 0;
+
+function isTypingTarget(el) {
+  return !!(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable));
 }
-if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', () => {
-    syncVisualViewport();
-    if (document.activeElement === $('promptInput')) {
-      setTimeout(() => {
-        const box = $('messageList');
-        if (box) box.scrollTop = box.scrollHeight;
-      }, 60);
+
+function syncVisualViewport() {
+  const vv = window.visualViewport;
+  const root = document.documentElement;
+  const height = Math.max(260, Math.round(vv && vv.height ? vv.height : window.innerHeight));
+  const top = Math.max(0, Math.round((vv && vv.offsetTop) || 0));
+  root.style.setProperty('--app-height', height + 'px');
+  root.style.setProperty('--app-top', top + 'px');
+  const app = $('app');
+  if (app) {
+    app.style.removeProperty('height');
+    app.style.removeProperty('transform');
+  }
+}
+
+function scrollTypingFieldIntoView() {
+  const el = document.activeElement;
+  if (!isTypingTarget(el)) return;
+  const vv = window.visualViewport;
+  const vTop = (vv && vv.offsetTop) || 0;
+  const vBottom = vTop + ((vv && vv.height) || window.innerHeight);
+  let rect;
+  try { rect = el.getBoundingClientRect(); } catch { return; }
+  if (rect.bottom > vBottom - 10) {
+    const container = el.closest('.sheet, .dir-list, .model-list, .message-list');
+    if (container && container.scrollHeight > container.clientHeight + 2) {
+      container.scrollTop += Math.min(140, rect.bottom - vBottom + 24);
     }
-  });
-  window.visualViewport.addEventListener('scroll', syncVisualViewport);
+  }
+  if (el.id === 'promptInput') {
+    const box = $('messageList');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+}
+
+function vvHoldTick() {
+  vvHoldRaf = 0;
+  syncVisualViewport();
+  if (Date.now() < vvHoldUntil) {
+    vvHoldRaf = requestAnimationFrame(vvHoldTick);
+  }
+}
+
+function holdViewportSync(ms = 900) {
+  vvHoldUntil = Math.max(vvHoldUntil, Date.now() + ms);
+  if (!vvHoldRaf) vvHoldRaf = requestAnimationFrame(vvHoldTick);
+}
+
+function snapTypingField() {
+  syncVisualViewport();
+  scrollTypingFieldIntoView();
+}
+
+document.addEventListener('focusin', (e) => {
+  if (!isTypingTarget(e.target)) return;
+  document.body.classList.add('kb-open');
+  holdViewportSync(1600);
+  [50, 180, 360, 620, 950, 1300].forEach((ms) => setTimeout(snapTypingField, ms));
+});
+
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (!isTypingTarget(document.activeElement)) {
+      document.body.classList.remove('kb-open');
+      holdViewportSync(650);
+    }
+  }, 100);
+});
+
+if (window.visualViewport) {
+  const onVVChange = () => {
+    syncVisualViewport();
+    if (isTypingTarget(document.activeElement)) {
+      holdViewportSync(420);
+      requestAnimationFrame(scrollTypingFieldIntoView);
+    }
+  };
+  window.visualViewport.addEventListener('resize', onVVChange);
+  window.visualViewport.addEventListener('scroll', onVVChange);
 }
 window.addEventListener('resize', () => {
   syncVisualViewport();
   if (petEnabled) applyPetPosition();
 });
-window.addEventListener('orientationchange', () => setTimeout(syncVisualViewport, 300));
+window.addEventListener('orientationchange', () => {
+  holdViewportSync(800);
+  if (petEnabled) setTimeout(applyPetPosition, 320);
+});
 syncVisualViewport();
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -2803,6 +3389,8 @@ if ('serviceWorker' in navigator) {
       const newHash = hashIdx >= 0 ? String(data.url).slice(hashIdx) : '#/';
       if (location.hash !== newHash) location.hash = newHash;
       else route();
+    } else if (data.type === 'badge-count') {
+      applyWindowBadge(Number(data.count) || 0);
     }
   });
 }
@@ -2880,6 +3468,7 @@ async function init() {
   ensurePushSynced().then(() => updateNotifyStatus()).catch(() => {});
   checkConnection();
   route();
+  refreshAllDeviceBadges();
 }
 
 try {

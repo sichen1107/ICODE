@@ -225,6 +225,10 @@ function markUnread(sessionID, eventType) {
   saveUnread(data);
 }
 
+function unreadCountNow() {
+  try { return Object.keys(loadUnread()).length; } catch { return 0; }
+}
+
 async function sendPushToAll(payload) {
   const subs = loadSubs();
   if (!subs.length) {
@@ -863,7 +867,8 @@ async function handleApi(req, res, urlObj) {
         url: target,
         tag: 'test-' + Date.now(),
         sessionId: sid || undefined,
-        deviceId: DEVICE_ID
+        deviceId: DEVICE_ID,
+        badgeCount: unreadCountNow()
       });
       return sendJson(res, 200, { ok: true, deviceId: DEVICE_ID, ...result });
     } catch (e) {
@@ -884,7 +889,7 @@ async function handleApi(req, res, urlObj) {
         delete data[sid];
         saveUnread(data);
       }
-      return sendJson(res, 200, { ok: true });
+      return sendJson(res, 200, { ok: true, badgeCount: Object.keys(data).length });
     } catch (e) {
       return sendJson(res, 400, { error: e.message });
     }
@@ -1091,7 +1096,8 @@ async function handleOpenCodeEvent(ev) {
       url: baseUrl,
       tag: 'done-' + DEVICE_ID + '-' + sessionID,
       sessionId: sessionID,
-      deviceId: DEVICE_ID
+      deviceId: DEVICE_ID,
+      badgeCount: unreadCountNow()
     });
     return;
   }
@@ -1107,7 +1113,8 @@ async function handleOpenCodeEvent(ev) {
       url: baseUrl,
       tag: 'fail-' + DEVICE_ID + '-' + sessionID,
       sessionId: sessionID,
-      deviceId: DEVICE_ID
+      deviceId: DEVICE_ID,
+      badgeCount: unreadCountNow()
     });
     return;
   }
@@ -1123,7 +1130,8 @@ async function handleOpenCodeEvent(ev) {
       url: baseUrl,
       tag: 'permission-' + DEVICE_ID + '-' + sessionID + '-' + (data.id || ev.id || Date.now()),
       sessionId: sessionID,
-      deviceId: DEVICE_ID
+      deviceId: DEVICE_ID,
+      badgeCount: unreadCountNow()
     });
     return;
   }
@@ -1140,7 +1148,8 @@ async function handleOpenCodeEvent(ev) {
       url: `/#/device/${DEVICE_ID}/session/${encodeURIComponent(sid)}`,
       tag: 'form-' + DEVICE_ID + '-' + sid + '-' + (form.id || ev.id || Date.now()),
       sessionId: sid,
-      deviceId: DEVICE_ID
+      deviceId: DEVICE_ID,
+      badgeCount: unreadCountNow()
     });
     return;
   }
@@ -1157,7 +1166,8 @@ async function handleOpenCodeEvent(ev) {
       url: `/#/device/${DEVICE_ID}/session/${encodeURIComponent(sid)}`,
       tag: 'question-' + DEVICE_ID + '-' + sid + '-' + (ev.id || Date.now()),
       sessionId: sid,
-      deviceId: DEVICE_ID
+      deviceId: DEVICE_ID,
+      badgeCount: unreadCountNow()
     });
   }
 }
